@@ -1,0 +1,6 @@
+[submodule "deps/cadical-rs/cadical"]
+	path = deps/cadical-rs/cadical
+	url = https://github.com/arminbiere/cadical.git
+[submodule "deps/kissat-rs/kissat"]
+	path = deps/kissat-rs/kissat
+	url = https://github.com/arminbiere/kissat
