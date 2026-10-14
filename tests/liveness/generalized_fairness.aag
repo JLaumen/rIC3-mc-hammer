@@ -1,0 +1,11 @@
+aag 2 1 1 0 0 0 0 1 1
+2
+4 1 0
+2
+2
+3
+5
+i0 alternating_justice
+l0 done
+c
+UNSAT: both input values may occur infinitely often, but fairness is transient.

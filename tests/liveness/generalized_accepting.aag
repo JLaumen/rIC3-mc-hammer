@@ -1,0 +1,9 @@
+aag 1 0 1 0 0 0 0 1 1
+2 3 0
+2
+2
+3
+1
+l0 alternating
+c
+SAT: a toggling latch satisfies both justice literals infinitely often; fairness is true.

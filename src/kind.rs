@@ -348,8 +348,8 @@ impl Kind {
         proof.bad = LitVec::from(proof.rel.new_or(bads));
         assert_eq!(proof.input.len() + proof.latch.len(), sum + k);
         BlProof {
-            proof,
             prop: self.prop(),
+            ..BlProof::new(proof)
         }
     }
 

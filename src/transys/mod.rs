@@ -183,9 +183,10 @@ impl TransysIf for Transys {
         self.constraint.iter().copied()
     }
 
+    /// The bad properties, or the one justice property of a liveness system.
     #[inline]
     fn num_prop(&self) -> usize {
-        self.bad.len()
+        self.bad.len().max(usize::from(!self.justice.is_empty()))
     }
 
     #[inline]
@@ -243,7 +244,8 @@ impl Transys {
     }
 
     pub fn filter_props(&mut self, props: &[usize], rst: &mut Restore) {
-        if props.is_empty() {
+        // A liveness system's only property is its justice property.
+        if props.is_empty() || self.bad.is_empty() {
             return;
         }
         let bad = take(&mut self.bad);

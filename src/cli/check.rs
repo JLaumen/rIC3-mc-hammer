@@ -3,7 +3,7 @@ use anyhow::{Context, bail};
 use clap::{ArgAction, Parser};
 use log::{Level, info};
 use rIC3::{
-    Engine, McCertificate, McResult, McState,
+    Engine, McBlCertificate, McCertificate, McResult, McState,
     config::EngineConfig,
     create_bl_engine,
     frontend::{Frontend, certificate_check, frontend_from_model},
@@ -13,7 +13,12 @@ use rIC3::{
     ui::UiRenderer,
     utils::install_interrupt_handler,
 };
-use std::{fs, path::PathBuf, process::exit, sync::Mutex};
+use std::{
+    fs,
+    path::PathBuf,
+    process::exit,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Parser, Debug, Clone)]
 pub struct CheckConfig {
@@ -51,16 +56,22 @@ impl CheckConfig {
 struct CertTracer {
     frontend: Mutex<Box<dyn Frontend>>,
     chk: CheckConfig,
+    /// Why the first failed certificate could not be written or checked.
+    error: Arc<Mutex<Option<anyhow::Error>>>,
 }
 
-impl TracerIf for CertTracer {}
-
-#[intertrait::cast_to]
-impl CertTracerIf for CertTracer {
-    fn trace_cert(&mut self, c: &McCertificate) {
-        let McCertificate::Bl(cert) = c;
+impl CertTracer {
+    /// Writes, prints, and checks `cert` as requested; a proof only when one is requested
+    /// (`--cex` alone asks for counterexamples).
+    fn output(&mut self, cert: &McBlCertificate) -> anyhow::Result<()> {
         let is_sat = cert.is_sat();
         let frontend = self.frontend.get_mut().unwrap();
+        if !is_sat {
+            if self.chk.cert.is_none() && !self.chk.certify {
+                return Ok(());
+            }
+            frontend.validate_bl_proof()?;
+        }
         let cert = frontend.bl_certificate(cert.clone());
         let cert = format!("{cert}");
         if let Some(cert_path) = &self.chk.cert {
@@ -79,7 +90,22 @@ impl CertTracerIf for CertTracer {
                     tmp_cert.path()
                 }
             };
-            assert!(certificate_check(&self.chk.model, cert_path));
+            if !certificate_check(&self.chk.model, cert_path) {
+                bail!("certificate verification failed");
+            }
+        }
+        Ok(())
+    }
+}
+
+impl TracerIf for CertTracer {}
+
+#[intertrait::cast_to]
+impl CertTracerIf for CertTracer {
+    fn trace_cert(&mut self, c: &McCertificate) {
+        let McCertificate::Bl(cert) = c;
+        if let Err(error) = self.output(cert) {
+            self.error.lock().unwrap().get_or_insert(error);
         }
     }
 }
@@ -117,6 +143,12 @@ pub fn check(mut chk: CheckConfig, cfg: EngineConfig) -> anyhow::Result<()> {
     let mut frontend = frontend_from_model(&chk.model)?;
     let (mut ts, symbols) = frontend.ts();
     info!("origin ts has {}", ts.statistic());
+    if !ts.justice.is_empty() && !cfg.is_rlive() {
+        bail!("liveness properties require the rlive engine");
+    }
+    if ts.justice.is_empty() && cfg.is_rlive() {
+        bail!("the rlive engine requires a justice property");
+    }
     // Engines check one property: several bad properties are checked together, as their
     // disjunction, unless `--prop` selects one. The frontend keeps them apart, so a
     // counterexample names the one it violates.
@@ -142,10 +174,12 @@ pub fn check(mut chk: CheckConfig, cfg: EngineConfig) -> anyhow::Result<()> {
     if !together {
         engine.add_tracer(Box::new(ResultTracer));
     }
+    let cert_error = Arc::default();
     if chk.need_cert() {
         engine.add_tracer(Box::new(CertTracer {
             frontend: Mutex::new(frontend),
             chk,
+            error: Arc::clone(&cert_error),
         }));
     }
 
@@ -163,6 +197,9 @@ pub fn check(mut chk: CheckConfig, cfg: EngineConfig) -> anyhow::Result<()> {
         }
         res
     };
+    if let Some(error) = cert_error.lock().unwrap().take() {
+        return Err(error);
+    }
     let checked: Vec<_> = if cfg.prop.is_empty() {
         res.to_vec()
     } else {

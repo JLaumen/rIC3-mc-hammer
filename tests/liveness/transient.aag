@@ -1,0 +1,7 @@
+aag 1 0 1 0 0 0 0 1
+2 0 1
+1
+2
+l0 initially_accepting
+c
+UNSAT: acceptance holds initially and is permanently false after one step.

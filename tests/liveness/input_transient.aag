@@ -1,0 +1,10 @@
+aag 3 1 1 0 1 0 0 1
+2
+4 1 0
+1
+6
+6 2 5
+i0 accept_now
+l0 done
+c
+UNSAT: input-dependent acceptance is possible only in the initial state.

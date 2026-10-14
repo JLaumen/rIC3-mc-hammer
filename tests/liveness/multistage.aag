@@ -1,0 +1,11 @@
+aag 3 0 3 0 0 0 0 1
+2 4 1
+4 6 1
+6 0 1
+1
+2
+l0 acceptance
+l1 second_stage
+l2 third_stage
+c
+UNSAT: a three-stage shift register accepts for exactly three states.
