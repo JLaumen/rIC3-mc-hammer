@@ -1,0 +1,14 @@
+aag 5 2 2 0 1 0 0 1
+2
+4
+6 6 6
+8 8 0
+1
+10
+10 4 6
+i0 unused_input
+i1 acceptance_input
+l0 may_stay_accepting
+l1 unused_latch
+c
+SAT: used input and latch can remain true; unused original leaves stay in the trace layout.

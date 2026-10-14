@@ -1,0 +1,7 @@
+aag 1 0 1 0 0 0 0 1
+2 2 2
+1
+2
+l0 may_start_true
+c
+SAT: the nondeterministic initial value may select the accepting self-loop.

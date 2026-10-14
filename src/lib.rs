@@ -195,6 +195,10 @@ pub fn create_bl_engine(
     ts: Transys,
     sym: logicrs::VarSymbols,
 ) -> Box<dyn Engine> {
+    assert!(
+        ts.justice.is_empty() || cfg.is_rlive(),
+        "liveness properties require the rlive engine"
+    );
     match cfg {
         EngineConfig::IC3(cfg) => Box::new(ic3::IC3::new(cfg, ts, sym)),
         EngineConfig::Kind(cfg) => Box::new(kind::Kind::new(cfg, ts)),

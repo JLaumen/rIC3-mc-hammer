@@ -468,8 +468,8 @@ impl IC3 {
         let bad = proof.rel.new_or(proof.bad);
         proof.bad = LitVec::from(proof.rel.new_or([invariants, bad]));
         BlProof {
-            proof,
             prop: self.prop(),
+            ..BlProof::new(proof)
         }
     }
 

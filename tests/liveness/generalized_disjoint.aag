@@ -1,0 +1,8 @@
+aag 1 0 1 0 0 0 0 1
+2 2 2
+2
+2
+3
+l0 fixed_choice
+c
+UNSAT: each initial choice satisfies only one of the two justice literals.

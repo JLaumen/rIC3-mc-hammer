@@ -17,6 +17,11 @@ pub mod aig;
 pub trait Frontend: Send {
     fn ts(&mut self) -> (Transys, VarSymbols);
 
+    /// Fails if this model's proofs cannot be written as certificates.
+    fn validate_bl_proof(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     fn bl_certificate(&mut self, cert: McBlCertificate) -> Box<dyn Display>;
 
     fn certify(&mut self, model: &Path, cert: &Path) -> bool;
@@ -40,7 +45,17 @@ pub fn certificate_check(model: &PathBuf, certificate: impl AsRef<Path>) -> bool
 pub fn frontend_from_model(model: &PathBuf) -> anyhow::Result<Box<dyn Frontend>> {
     let frontend: Box<dyn Frontend> = match model.extension() {
         Some(ext) if (ext == "aig") | (ext == "aag") => {
-            let aig = Aig::from_file(model);
+            let aig = Aig::try_from_file(model)?;
+            if aig.justice.len() > 1 {
+                bail!(
+                    "multiple justice properties are unsupported; split them into separate models"
+                );
+            }
+            if !aig.justice.is_empty() && !aig.bads.is_empty() {
+                bail!(
+                    "mixed safety and liveness properties are unsupported; check them separately"
+                );
+            }
             Box::new(AigFrontend::new(aig))
         }
         _ => {

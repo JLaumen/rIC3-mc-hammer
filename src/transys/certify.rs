@@ -125,15 +125,18 @@ impl BlCex {
         }
         assert!(solver.solve(&[]));
         *self = uts.cex(&solver);
-        self.prop = ts
-            .bad
-            .iter()
-            .position(|&b| {
-                solver
-                    .sat_value(uts.lit_next(b, uts.num_unroll))
-                    .is_some_and(|v| v)
-            })
-            .unwrap();
+        // A lasso of a liveness system violates no bad property.
+        if !ts.bad.is_empty() {
+            self.prop = ts
+                .bad
+                .iter()
+                .position(|&b| {
+                    solver
+                        .sat_value(uts.lit_next(b, uts.num_unroll))
+                        .is_some_and(|v| v)
+                })
+                .unwrap();
+        }
     }
 
     pub fn lift(&mut self, ts: &Transys, additional_target: Option<impl Fn(usize) -> LitVec>) {
@@ -164,14 +167,49 @@ pub struct BlProof {
     #[deref_mut]
     pub proof: Transys,
     pub prop: usize,
+    /// For liveness, `proof.justice` holds the certificate's ranking predicates, one per
+    /// acceptance signal of the original system, in its order.
+    #[serde(default)]
+    pub liveness: Option<BlLivenessProof>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BlLivenessProof {
+    /// Pairs of a current-state leaf and a fresh input, its value in the target state:
+    /// Certifaiger substitutes them to evaluate the ranking relation on any pair of states,
+    /// independently of the transition function.
+    pub interventions: Vec<(Var, Var)>,
+}
+
+impl BlLivenessProof {
+    /// Adds to `proof` a fresh input for each of `vars`, its value in the target state.
+    pub fn intervene(proof: &mut Transys, vars: impl IntoIterator<Item = Var>) -> Self {
+        let interventions = vars
+            .into_iter()
+            .map(|v| {
+                let target = proof.new_var();
+                proof.add_input(target);
+                (v, target)
+            })
+            .collect();
+        Self { interventions }
+    }
 }
 
 impl BlProof {
     pub fn new(p: Transys) -> Self {
-        Self { proof: p, prop: 0 }
+        Self {
+            proof: p,
+            prop: 0,
+            liveness: None,
+        }
     }
 
     pub fn merge(&mut self, other: &Self, ts: &Transys) {
+        assert!(
+            self.liveness.is_none() && other.liveness.is_none(),
+            "merging independent liveness rankings is unsupported"
+        );
         self.proof
             .merge(&other.proof, |v| (v <= ts.max_var()).then_some(v));
     }
@@ -359,12 +397,25 @@ impl Restore {
         let prop = self.bwd_prop(proof.prop);
         let mut res = ts.clone();
         proof.constraint.clear();
-        res.merge(&proof, |v| self.bvmap.get(&v).copied());
+        let map = res.merge(&proof, |v| self.bvmap.get(&v).copied());
+        let liveness = proof.liveness.map(|live| {
+            // The restored ranking predicates replace the acceptance signals, not join them.
+            res.justice = proof.proof.justice.map_var(|v| map[&v]);
+            res.bad = proof.proof.bad.map_var(|v| map[&v]);
+            let interventions = live.interventions.into_iter();
+            BlLivenessProof {
+                interventions: interventions.map(|(s, t)| (map[&s], map[&t])).collect(),
+            }
+        });
         let eqi = self.eq_invariant();
         for cube in eqi {
             res.bad.push(res.rel.new_and(cube));
         }
-        BlProof { proof: res, prop }
+        BlProof {
+            proof: res,
+            prop,
+            liveness,
+        }
     }
 
     pub fn forward_cex(&self, cex: &BlCex) -> BlCex {

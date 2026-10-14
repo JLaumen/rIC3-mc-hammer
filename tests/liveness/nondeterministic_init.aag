@@ -1,0 +1,7 @@
+aag 1 0 1 0 0 0 0 1
+2 0 2
+1
+2
+l0 arbitrary_initial_acceptance
+c
+UNSAT: either initial value is allowed, but acceptance is false after one step.

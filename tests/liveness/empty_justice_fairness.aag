@@ -1,0 +1,7 @@
+aag 1 0 1 0 0 0 0 1 1
+2 0 1
+0
+2
+l0 transient_fairness
+c
+UNSAT: justice is vacuous, but fairness holds only in the initial state.

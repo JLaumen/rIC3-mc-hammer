@@ -1,0 +1,14 @@
+aag 5 2 2 0 1 0 0 1
+2
+4
+6 0 1
+8 8 0
+1
+10
+10 4 6
+i0 unused_input
+i1 acceptance_input
+l0 transient
+l1 unused_latch
+c
+UNSAT: cone-of-influence reduction leaves gaps in the original leaf numbering.

@@ -27,7 +27,9 @@ impl Transys {
         frozens
     }
 
-    pub fn merge(&mut self, other: &Self, mapf: impl Fn(Var) -> Option<Var>) {
+    /// Adds `other`'s variables that `mapf` does not map, and returns where each of its
+    /// variables went.
+    pub fn merge(&mut self, other: &Self, mapf: impl Fn(Var) -> Option<Var>) -> GHashMap<Var, Var> {
         let begin = self.max_var();
         let mut vmap = GHashMap::new();
         assert!(mapf(Var::CONST) == Some(Var::CONST));
@@ -86,6 +88,7 @@ impl Transys {
                 self.justice.push(lm);
             }
         }
+        vmap
     }
 
     pub fn has_gate_init(&self) -> bool {

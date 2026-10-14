@@ -9,8 +9,12 @@ use giputils::{
     hash::{GHashMap, GHashSet},
 };
 use log::{debug, error, warn};
-use logicrs::{Lbool, Lit, LitVec, Var, VarSymbols};
-use std::{fmt::Display, path::Path, process::Command};
+use logicrs::{Lit, LitVec, Var, VarSymbols};
+use std::{
+    fmt::{self, Display},
+    path::Path,
+    process::Command,
+};
 
 impl From<&Transys> for Aig {
     fn from(ts: &Transys) -> Self {
@@ -146,12 +150,47 @@ pub struct AigFrontend {
     ts: Transys,
     ts_symbols: VarSymbols,
     original_vars: Vec<Var>,
+    justice_size: Option<usize>,
+    fairness_size: usize,
+    original_inputs: Vec<Var>,
+    original_latches: Vec<Var>,
+}
+
+/// A Certifaiger witness with its `MAPPING` and `INTERVENTION` comments, written even when
+/// empty: without them Certifaiger guesses a positional mapping, and interventions from the
+/// next-state functions.
+struct LivenessWitness {
+    aig: Aig,
+    mapping: Vec<(Var, Var)>,
+    interventions: Vec<(Var, Var)>,
+}
+
+impl Display for LivenessWitness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}c\nMAPPING {}\n", self.aig, self.mapping.len())?;
+        for (witness, model) in &self.mapping {
+            writeln!(f, "{} {}", **witness * 2, **model * 2)?;
+        }
+        writeln!(f, "INTERVENTION {}", self.interventions.len())?;
+        for (current, target) in &self.interventions {
+            writeln!(f, "{} {}", **current * 2, **target * 2)?;
+        }
+        Ok(())
+    }
 }
 
 impl AigFrontend {
     pub fn new(mut aig: Aig) -> Self {
+        assert!(
+            aig.justice.len() <= 1,
+            "multiple justice properties are unsupported; split them into separate models"
+        );
+        let justice_size = aig.justice.first().map(Vec::len);
+        let fairness_size = aig.fairness.len();
+        let original_inputs = aig.inputs.clone();
+        let original_latches = aig.latchs.iter().map(|l| l.input).collect();
         if !aig.outputs.is_empty() {
-            if aig.bads.is_empty() {
+            if aig.bads.is_empty() && aig.justice.is_empty() {
                 aig.bads = std::mem::take(&mut aig.outputs);
                 warn!(
                     "property not found, moved {} outputs to bad properties",
@@ -161,7 +200,7 @@ impl AigFrontend {
                 warn!("outputs in aiger are ignored");
                 aig.outputs.clear();
             }
-        } else if aig.bads.is_empty() {
+        } else if aig.bads.is_empty() && aig.justice.is_empty() {
             warn!("empty property in aiger");
             aig.bads.push(Lit::constant(false));
         }
@@ -170,6 +209,11 @@ impl AigFrontend {
                 aig.bads.is_empty(),
                 "rIC3 does not support solving both safety and liveness properties simultaneously"
             );
+            // An empty generalized Büchi set accepts every infinite run.
+            // Keep a marker so the transition system remains a liveness model.
+            if aig.justice[0].is_empty() && aig.fairness.is_empty() {
+                aig.justice[0].push(Lit::TRUE);
+            }
         } else if !aig.fairness.is_empty() {
             warn!("fairness constraints are ignored when solving the safety property");
             aig.fairness.clear();
@@ -191,6 +235,10 @@ impl AigFrontend {
             ts,
             ts_symbols,
             original_vars,
+            justice_size,
+            fairness_size,
+            original_inputs,
+            original_latches,
         }
     }
 
@@ -209,67 +257,100 @@ impl Frontend for AigFrontend {
         (self.ts.clone(), self.ts_symbols.clone())
     }
 
+    fn validate_bl_proof(&self) -> anyhow::Result<()> {
+        if self.justice_size == Some(0) && self.fairness_size == 0 {
+            anyhow::bail!(
+                "cannot output a liveness proof for an empty justice group without fairness: \
+                 Certifaiger has no ranking slots for this shape; replace the empty justice \
+                 group with one constant-true component (AIGER literal 1), then use that \
+                 normalized model for both checking and certificate verification"
+            );
+        }
+        Ok(())
+    }
+
     fn bl_certificate(&mut self, cert: McBlCertificate) -> Box<dyn Display> {
         let leaf: GHashSet<Var> = self.ts.input().chain(self.ts.latch()).collect();
         match cert {
             McBlCertificate::UNSAT(proof) => {
                 assert!(
-                    self.is_safety(),
-                    "rIC3 does not support certificate generation for safe liveness properties"
+                    self.is_safety() || proof.liveness.is_some(),
+                    "the selected engine did not produce a liveness ranking certificate"
                 );
                 let mut certifaiger = Aig::from(&proof.proof);
                 certifaiger = certifaiger.reencode();
                 certifaiger.symbols.clear();
+                let mut mapping = Vec::new();
+                let mut witness_vars = GHashMap::new();
                 for (i, v) in proof.proof.input().enumerate() {
+                    witness_vars.insert(v, certifaiger.inputs[i]);
                     if leaf.contains(&v) {
                         let original = self.original_vars[usize::from(v)];
+                        mapping.push((certifaiger.inputs[i], original));
                         certifaiger
                             .set_symbol(certifaiger.inputs[i], &format!("= {}", *original * 2));
                     }
                 }
                 for (i, v) in proof.proof.latch().enumerate() {
+                    witness_vars.insert(v, certifaiger.latchs[i].input);
                     if leaf.contains(&v) {
                         let original = self.original_vars[usize::from(v)];
+                        mapping.push((certifaiger.latchs[i].input, original));
                         certifaiger.set_symbol(
                             certifaiger.latchs[i].input,
                             &format!("= {}", *original * 2),
                         );
                     }
                 }
-                Box::new(certifaiger)
+                let Some(live) = proof.liveness else {
+                    return Box::new(certifaiger);
+                };
+                let size = self.justice_size.expect("liveness proof for safety model");
+                // One ranking predicate per justice signal, then one per fairness signal.
+                let components = certifaiger.justice.pop().unwrap();
+                assert_eq!(components.len(), (size + self.fairness_size).max(1));
+                certifaiger.justice.push(components[..size].to_vec());
+                certifaiger.fairness = components[size..size + self.fairness_size].to_vec();
+                let interventions = live
+                    .interventions
+                    .into_iter()
+                    .map(|(s, t)| (witness_vars[&s], witness_vars[&t]))
+                    .collect();
+                Box::new(LivenessWitness {
+                    aig: certifaiger,
+                    mapping,
+                    interventions,
+                })
             }
-            McBlCertificate::SAT(mut bl_cex) => {
+            McBlCertificate::SAT(bl_cex) => {
+                // Liveness engines add monitor state; project it away before replaying the
+                // trace in the frontend's system.
+                let mut bl_cex = bl_cex.filter(|l| leaf.contains(&l.var()));
                 bl_cex.exact_state(&self.ts, true);
-                let cex = bl_cex.filter(|v| leaf.contains(&v.var()));
                 let mut res = vec!["1".to_string()];
                 if self.is_safety() {
                     res.push(format!("b{}", bl_cex.prop));
                 } else {
                     res.push("j0".to_string());
                 }
-                let mut line = String::new();
-                let mut lbstate = Vec::new();
-                for l in cex.state[0].iter() {
-                    lbstate.push(Lbool::from(l.polarity()));
-                    line.push(if l.polarity() { '1' } else { '0' })
-                }
-                res.push(line);
-                let mut line = String::new();
-                for i in cex.input[0].iter() {
-                    line.push(if i.polarity() { '1' } else { '0' })
-                }
-                res.push(line);
-                for c in cex.input[1..].iter() {
-                    let map: GHashMap<Var, bool> =
-                        GHashMap::from_iter(c.iter().map(|l| (l.var(), l.polarity())));
-                    let mut line = String::new();
-                    let mut input = Vec::new();
-                    for l in self.ts.input.iter() {
-                        let r = if let Some(r) = map.get(l) { *r } else { true };
-                        line.push(if r { '1' } else { '0' });
-                        input.push(Lbool::from(r));
-                    }
-                    res.push(line);
+                // The trace is over the model's own latches and inputs, `x` where a value is
+                // left open (those outside the cone of influence).
+                let original_line = |values: &LitVec, vars: &[Var]| -> String {
+                    let map: GHashMap<Var, bool> = values
+                        .iter()
+                        .map(|l| (self.original_vars[usize::from(l.var())], l.polarity()))
+                        .collect();
+                    vars.iter()
+                        .map(|v| match map.get(v) {
+                            Some(true) => '1',
+                            Some(false) => '0',
+                            None => 'x',
+                        })
+                        .collect()
+                };
+                res.push(original_line(&bl_cex.state[0], &self.original_latches));
+                for input in &bl_cex.input {
+                    res.push(original_line(input, &self.original_inputs));
                 }
                 res.push(".\n".to_string());
                 Box::new(res.join("\n"))
@@ -284,6 +365,27 @@ impl Frontend for AigFrontend {
 
 pub fn certifaiger_check<M: AsRef<Path>, C: AsRef<Path>>(model: M, certificate: C) -> bool {
     let certificate = certificate.as_ref();
+    // A local checker command can run Certifaiger and discharge its generated SAT
+    // obligations; the raw certifaiger binary alone is not a verifier.
+    if let Some(checker) = std::env::var_os("CERTIFAIGER") {
+        return match Command::new(checker)
+            .arg(model.as_ref())
+            .arg(certificate)
+            .output()
+        {
+            Ok(output) => {
+                debug!("{}", String::from_utf8_lossy(&output.stdout));
+                if !output.status.success() {
+                    error!("{}", String::from_utf8_lossy(&output.stderr));
+                }
+                output.status.success()
+            }
+            Err(err) => {
+                error!("could not run CERTIFAIGER checker: {err}");
+                false
+            }
+        };
+    }
     let output = Command::new("docker")
         .args([
             "run",
