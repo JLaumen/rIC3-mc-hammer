@@ -1,0 +1,19 @@
+aag 7 2 2 0 3 0 1 1 1
+2
+4
+6 7 0
+8 8 0
+15
+2
+2
+3
+5
+10 6 2
+12 7 3
+14 13 11
+i0 follows_toggle
+i1 fair_input
+l0 toggle
+l1 unused_latch
+c
+SAT: the constrained input alternates with the latch, and the second input can remain false.

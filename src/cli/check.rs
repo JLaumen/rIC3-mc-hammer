@@ -143,11 +143,11 @@ pub fn check(mut chk: CheckConfig, cfg: EngineConfig) -> anyhow::Result<()> {
     let mut frontend = frontend_from_model(&chk.model)?;
     let (mut ts, symbols) = frontend.ts();
     info!("origin ts has {}", ts.statistic());
-    if !ts.justice.is_empty() && !cfg.is_rlive() {
-        bail!("liveness properties require the rlive engine");
+    if !ts.justice.is_empty() && !cfg.is_liveness() && !cfg.is_portfolio() {
+        bail!("liveness properties require the rlive or l2s engine, or the portfolio");
     }
-    if ts.justice.is_empty() && cfg.is_rlive() {
-        bail!("the rlive engine requires a justice property");
+    if ts.justice.is_empty() && cfg.is_liveness() {
+        bail!("the {} engine requires a justice property", cfg.as_ref());
     }
     // Engines check one property: several bad properties are checked together, as their
     // disjunction, unless `--prop` selects one. The frontend keeps them apart, so a

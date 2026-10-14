@@ -1,0 +1,15 @@
+aag 4 1 2 0 1 0 1 1 1
+2
+4 0 1
+6 4 0
+9
+2
+4
+6
+2
+8 7 5
+i0 fair_input
+l0 first_stage
+l1 second_stage
+c
+UNSAT: both justice signals can occur on a finite run, but the constraint excludes all continuations after two transitions.

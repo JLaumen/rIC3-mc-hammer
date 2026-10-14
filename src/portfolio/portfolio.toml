@@ -1,5 +1,16 @@
 # If you modify this file, you need to recompile.
 
+[live_default]
+rlive = "rlive"
+l2s = "l2s"
+
+# Select a single worker while retaining portfolio preprocessing and IPC.
+[live_l2s]
+l2s = "l2s"
+
+[live_rlive]
+rlive = "rlive"
+
 [bl_default]
 ic3 = "ic3"
 ic3_no_preproc = "ic3 --ctg=false --frts=false --scorr=false --drop-po=false"
