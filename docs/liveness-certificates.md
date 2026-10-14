@@ -4,9 +4,18 @@ Build rIC3 with `cargo build --release`, then run:
 
 ```sh
 target/release/ric3 check model.aig --ui false --cert witness.aag rlive
+target/release/ric3 check model.aig --ui false --cert witness.aag l2s
+target/release/ric3 check model.aig --ui false --cert witness.aag portfolio
 ```
 
-`rlive` uses ordered regions. `UNSAT` means no fair accepting infinite execution
+`rlive` uses ordered regions; `l2s` uses a saved-state liveness-to-safety
+reduction checked by IC3. `liveness-to-safety` is an alias for `l2s`. For a
+justice model, `portfolio` selects `live_default`, running `rlive` and `l2s` and
+returning the first completed result with its certificate. Use `portfolio
+--config live_rlive` or `live_l2s` to run one worker through the portfolio's
+preprocessing and certificate path. Safety models keep the safety portfolio.
+
+`UNSAT` means no fair accepting infinite execution
 exists. Its certificate is an ASCII AIGER witness circuit. `SAT` produces an
 AIGER counterexample trace; `UNKNOWN` does not produce a certificate. The `.aig`
 and `.aag` model formats are both accepted.
@@ -65,12 +74,17 @@ model. For sparse ASCII AIGER models, first use AIGER's `aigtoaig` to produce a
 canonical binary model, and pass that same model to both rIC3 and the checker.
 
 Multiple justice properties and mixed safety/justice models are rejected with
-a diagnostic; split them into separate model-checking jobs. Use the `rlive`
-engine for liveness; the safety engines and the portfolio reject justice
-properties. Bounds apply to the internal IC3 queries; an inconclusive query
-returns UNKNOWN without a proof.
+a diagnostic; split them into separate model-checking jobs. Use `rlive`, `l2s`,
+or `portfolio` for liveness; the safety engines and safety portfolio
+configurations reject justice properties, and lemma sharing between liveness
+workers is unsupported. Bounds apply to the internal IC3 queries; an
+inconclusive query returns UNKNOWN without a proof. Portfolio bounds propagate
+to its liveness workers, while its time limit controls the whole run, including
+certificate construction.
 
 ## Construction
+
+### Rlive
 
 The implementation follows the ordered-region construction in
 [Voiraig's rlive proof logger](https://github.com/Froleyks/voiraig/blob/master/src/rlive.cpp).
@@ -103,6 +117,23 @@ Search constraints used to exclude discharged regions are never emitted as
 assumptions in the witness. The original constraints and transition functions
 are retained. Preprocessing maps are inverted before serializing the proof.
 
+### Liveness to safety
+
+The `l2s` engine saves a nondeterministically selected state and asks IC3
+whether an accepting transition can return to that saved state. Its certificate
+is derived directly from the resulting safety invariant, following
+[Voiraig's L2S proof logger](https://github.com/Froleyks/voiraig/blob/master/src/l2s.cpp).
+Substituting the actual successor and current state yields the witness invariant;
+substituting arbitrary current and comparison states yields the ranking relation.
+The saved-state latches and save input are eliminated from the certificate.
+
+For generalized justice/fairness, deterministic seen bits track each round.
+Normalized acceptance records progress on the first unseen component. A step
+without progress preserves that component, providing Certifaiger's Consistent
+obligation. Input constraints are totalized in the safety query with an active
+monitor; the certificate retains the original constraints. The derivation and
+proof obligations are detailed in [L2S proof construction](l2s-proof.md).
+
 ## Regression tests
 
 ```sh
@@ -111,17 +142,21 @@ export CERTIFAIGER_BIN=/path/to/certifaiger/bin
 cargo test --locked
 ```
 
-The liveness suite checks the engine in both preprocessing modes, including
-generalized justice, fairness, constraints, input-dependent acceptance,
-initial-state nondeterminism, and variable mappings after simplification.
-Mutation tests require the checker to reject damaged ranking predicates and
-invariants. Without `CERTIFAIGER`, the tests check results and AIGER structure,
+The liveness suite checks both engines and the liveness portfolio in both
+preprocessing modes, including generalized justice, fairness, constraints,
+input-dependent acceptance, initial-state nondeterminism, and variable mappings
+after simplification. Mutation tests require the checker to reject damaged
+ranking predicates and invariants. Without `CERTIFAIGER`, the tests check results and AIGER structure,
 but skip external certificate acceptance and mutation checks.
 
 For a reproducible independent state-space check of small random models:
 
 ```sh
 CERTIFAIGER_BIN=/path/to/certifaiger/bin python3 tests/fuzz_liveness.py --cases 100
+CERTIFAIGER_BIN=/path/to/certifaiger/bin \
+  python3 tests/fuzz_liveness.py --engine l2s --cases 100
+CERTIFAIGER_BIN=/path/to/certifaiger/bin \
+  python3 tests/fuzz_liveness.py --engine portfolio --portfolio-config live_l2s --cases 100
 ```
 
 This compares both preprocessing modes against an explicit reachable-SCC

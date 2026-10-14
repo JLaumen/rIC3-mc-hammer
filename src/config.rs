@@ -1,6 +1,6 @@
 use crate::{
-    Engine, bmc::BMCConfig, ic3::IC3Config, kind::KindConfig, portfolio::PortfolioConfig,
-    rlive::RliveConfig,
+    Engine, bmc::BMCConfig, ic3::IC3Config, kind::KindConfig, l2s::L2SConfig,
+    portfolio::PortfolioConfig, rlive::RliveConfig,
 };
 use clap::{ArgAction, Args, Parser};
 use derive_more::{Deref, DerefMut};
@@ -93,8 +93,18 @@ pub enum EngineConfig {
     BMC(BMCConfig),
     /// Ordered regions found with IC3, for one justice property (CAV'24 https://doi.org/10.1007/978-3-031-65627-9_12)
     Rlive(RliveConfig),
+    /// Liveness-to-safety reduction checked with IC3, for one justice property
+    #[command(name = "l2s", alias = "liveness-to-safety")]
+    L2S(L2SConfig),
     /// Several engines in parallel, for bad-state properties or one justice property (recommended)
     Portfolio(PortfolioConfig),
+}
+
+impl EngineConfig {
+    /// Whether this engine checks justice properties.
+    pub fn is_liveness(&self) -> bool {
+        self.is_rlive() || self.is_l2s()
+    }
 }
 
 #[derive(Args, Clone, Debug, Serialize, Deserialize)]

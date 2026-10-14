@@ -6,6 +6,7 @@ pub mod frontend;
 pub mod gipsat;
 pub mod ic3;
 pub mod kind;
+pub mod l2s;
 pub mod portfolio;
 pub mod rlive;
 pub mod tracer;
@@ -196,14 +197,15 @@ pub fn create_bl_engine(
     sym: logicrs::VarSymbols,
 ) -> Box<dyn Engine> {
     assert!(
-        ts.justice.is_empty() || cfg.is_rlive(),
-        "liveness properties require the rlive engine"
+        ts.justice.is_empty() || cfg.is_liveness(),
+        "liveness properties require the rlive or l2s engine"
     );
     match cfg {
         EngineConfig::IC3(cfg) => Box::new(ic3::IC3::new(cfg, ts, sym)),
         EngineConfig::Kind(cfg) => Box::new(kind::Kind::new(cfg, ts)),
         EngineConfig::BMC(cfg) => Box::new(bmc::BMC::new(cfg, ts)),
         EngineConfig::Rlive(cfg) => Box::new(rlive::Rlive::new(cfg, ts)),
+        EngineConfig::L2S(cfg) => Box::new(l2s::L2S::new(cfg, ts)),
         _ => unreachable!(),
     }
 }

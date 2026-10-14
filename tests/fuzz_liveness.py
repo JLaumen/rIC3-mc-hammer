@@ -2,9 +2,10 @@
 """Compare tiny random liveness models against an explicit-state SCC oracle.
 
 Build rIC3 first, then run, for example:
-  CERTIFAIGER_BIN=../certifaiger/bin python3 tests/fuzz_liveness.py --cases 100
+  CERTIFAIGER_BIN=../certifaiger/bin python3 tests/fuzz_liveness.py --cases 100 --engine l2s
 
 Every UNSAT result must have a certificate accepted by the external checker.
+Every SAT witness is checked by the upstream AIGER simulator (aigsim).
 SAT means a reachable infinite run satisfying every justice/fairness signal
 infinitely often. Constraint-violating state/input edges are excluded entirely.
 Models and logs are retained under target/liveness-fuzz for reproduction.
@@ -16,6 +17,7 @@ import os
 from pathlib import Path
 import random
 import re
+import shutil
 import subprocess
 import sys
 
@@ -145,6 +147,10 @@ def generate(seed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", type=int, default=100)
+    parser.add_argument("--engine", choices=["rlive", "l2s", "portfolio"], default="rlive")
+    parser.add_argument("--portfolio-config", help="optional portfolio worker profile")
+    parser.add_argument("--aigsim", type=Path, default=os.environ.get("AIGSIM"),
+                        help="upstream AIGER witness checker (otherwise CERTIFAIGER_BIN or PATH)")
     parser.add_argument("--seed", type=int, default=260013)
     parser.add_argument("--ric3", type=Path, default=ROOT / "target/debug/ric3")
     parser.add_argument("--checker", type=Path, default=os.environ.get(
@@ -155,12 +161,25 @@ def main():
     args = parser.parse_args()
     if args.cases <= 0 or args.timeout <= 0:
         parser.error("--cases and --timeout must be positive")
+    if args.portfolio_config and args.engine != "portfolio":
+        parser.error("--portfolio-config requires --engine portfolio")
+    aigsim = args.aigsim
+    if aigsim is None:
+        bin_dir = os.environ.get("CERTIFAIGER_BIN")
+        aigsim = Path(bin_dir) / "aigsim" if bin_dir else shutil.which("aigsim")
+    if aigsim is None or not Path(aigsim).is_file():
+        parser.error("SAT witness checking requires aigsim; set --aigsim or CERTIFAIGER_BIN")
+    aigsim = Path(aigsim).expanduser().resolve()
     args.work_dir = args.work_dir.expanduser().resolve()
     args.work_dir.mkdir(parents=True, exist_ok=True)
     ric3, checker = args.ric3.expanduser().resolve(), args.checker.expanduser().resolve()
     modes = ["false", "true"] if args.preproc == "both" else [args.preproc]
     outcomes = {"SAT": 0, "UNSAT": 0}
-    certificates = 0
+    certificates, witnesses = 0, 0
+    engine_args = [args.engine]
+    if args.portfolio_config:
+        engine_args.extend(["--config", args.portfolio_config])
+    engine_label = args.engine + (f"-{args.portfolio_config}" if args.portfolio_config else "")
     for case in range(args.cases):
         seed = args.seed + case
         model = generate(seed)
@@ -169,11 +188,11 @@ def main():
         path = args.work_dir / f"seed-{seed}.aag"
         path.write_text(model.aag())
         for mode in modes:
-            certificate = path.with_name(f"seed-{seed}-preproc-{mode}.cert.aag")
+            certificate = path.with_name(f"seed-{seed}-{engine_label}-preproc-{mode}.cert.aag")
             certificate.unlink(missing_ok=True)
             command = [str(ric3), "check", str(path), "--ui", "false", "--cert",
-                       str(certificate), "rlive", "--preproc", mode]
-            label = f"seed={seed}, preproc={mode}, oracle={expected}"
+                       str(certificate), *engine_args, "--preproc", mode]
+            label = f"seed={seed}, engine={engine_label}, preproc={mode}, oracle={expected}"
             log_path = certificate.with_suffix(".log")
             try:
                 result = subprocess.run(command, capture_output=True, text=True,
@@ -182,6 +201,8 @@ def main():
                 statuses = re.findall(r"^(SAT|UNSAT|UNKNOWN)$", result.stdout, re.MULTILINE)
                 if result.returncode or not statuses or statuses[-1] != expected:
                     raise RuntimeError(f"rIC3 exit={result.returncode}, status={statuses}")
+                if "panicked at" in result.stderr:
+                    raise RuntimeError("a portfolio worker panicked")
                 if expected == "UNSAT":
                     result = subprocess.run([str(checker), str(path), str(certificate)],
                                             capture_output=True, text=True, timeout=args.timeout)
@@ -189,12 +210,20 @@ def main():
                     if result.returncode:
                         raise RuntimeError(f"certificate checker exit={result.returncode}")
                     certificates += 1
+                else:
+                    result = subprocess.run([str(aigsim), "-c", str(path), str(certificate)],
+                                            capture_output=True, text=True, timeout=args.timeout)
+                    certificate.with_suffix(".check.log").write_text(result.stdout + "\nSTDERR:\n" + result.stderr)
+                    if result.returncode:
+                        raise RuntimeError(f"AIGER witness checker exit={result.returncode}")
+                    witnesses += 1
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 print(f"FAIL {label}: {error}\nModel: {path}\nLog: {log_path}", file=sys.stderr)
                 return 1
         if (case + 1) % 10 == 0 or case + 1 == args.cases:
             print(f"{case + 1}/{args.cases} models passed; {outcomes['SAT']} SAT, "
-                  f"{outcomes['UNSAT']} UNSAT, {certificates} checked certificates", flush=True)
+                  f"{outcomes['UNSAT']} UNSAT, {certificates} checked certificates, "
+                  f"{witnesses} checked witnesses ({engine_label})", flush=True)
     return 0
 
 

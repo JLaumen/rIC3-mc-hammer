@@ -15,6 +15,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    time::{Duration, Instant},
 };
 
 fn fixture(name: &str) -> PathBuf {
@@ -52,7 +53,9 @@ fn run_engine(name: &str, engine: &[&str], preproc: bool, certificate: Option<&P
 }
 
 fn assert_proved(name: &str) {
-    assert_proved_with_engine(name, &["rlive"]);
+    for engine in ["rlive", "l2s"] {
+        assert_proved_with_engine(name, &[engine]);
+    }
 }
 
 fn assert_proved_with_engine(name: &str, engine: &[&str]) {
@@ -117,8 +120,10 @@ proof_tests!(
     generalized_disjoint,
     fairness_transient,
     generalized_fairness,
+    generalized_dead_end,
     mapping_after_coi,
     empty_justice_fairness,
+    true_justice_finite_chain,
 );
 
 fn assert_accepting_with_engine(name: &str, engine: &[&str]) {
@@ -159,7 +164,7 @@ fn assert_accepting_with_engine(name: &str, engine: &[&str]) {
 
 #[test]
 fn accepting_runs_remain_sat() {
-    for engine in ["rlive"] {
+    for engine in ["rlive", "l2s"] {
         for name in [
             "constant_true",
             "input_accepting",
@@ -167,6 +172,7 @@ fn accepting_runs_remain_sat() {
             "generalized_accepting",
             "empty_justice_accepting",
             "mapping_accepting",
+            "constrained_generalized_accepting",
         ] {
             assert_accepting_with_engine(name, &[engine]);
         }
@@ -174,11 +180,34 @@ fn accepting_runs_remain_sat() {
 }
 
 #[test]
+fn liveness_portfolio_preserves_certificates_and_traces() {
+    for engine in [
+        &["portfolio"][..],
+        &["portfolio", "--config", "live_l2s"][..],
+        &["portfolio", "--config", "live_rlive"][..],
+    ] {
+        for name in [
+            "generalized_fairness",
+            "generalized_dead_end",
+            "mapping_after_coi",
+            "constrained_input",
+            "true_justice_finite_chain",
+        ] {
+            assert_proved_with_engine(name, engine);
+        }
+        for name in ["mapping_accepting", "constrained_generalized_accepting"] {
+            assert_accepting_with_engine(name, engine);
+        }
+    }
+}
+
+#[test]
 fn liveness_engines_work_without_certificate_output() {
-    for engine in ["rlive"] {
+    for engine in ["rlive", "l2s", "portfolio"] {
         for (model, status) in [
             ("generalized_fairness", "UNSAT"),
             ("empty_justice_no_runs", "UNSAT"),
+            ("empty_justice_finite_chain", "UNSAT"),
             ("mapping_accepting", "SAT"),
         ] {
             let output = run_engine(model, &[engine], true, None);
@@ -193,8 +222,8 @@ fn liveness_engines_work_without_certificate_output() {
 
 #[test]
 fn vacuous_justice_unsat_proof_requires_a_rank_slot() {
-    for engine in ["rlive"] {
-        for name in ["empty_justice_no_runs"] {
+    for engine in ["rlive", "l2s", "portfolio"] {
+        for name in ["empty_justice_no_runs", "empty_justice_finite_chain"] {
             let directory = tempfile::tempdir().unwrap();
             let certificate = directory.path().join("unsupported.aag");
             for existing in [false, true] {
@@ -252,8 +281,32 @@ fn vacuous_justice_unsat_proof_requires_a_rank_slot() {
 }
 
 #[test]
+fn safety_portfolio_configuration_rejects_liveness() {
+    let directory = tempfile::tempdir().unwrap();
+    let certificate = directory.path().join("unsupported.aag");
+    let output = Command::new(env!("CARGO_BIN_EXE_ric3"))
+        .arg("check")
+        .arg(fixture("constant_false"))
+        .args(["--ui", "false", "--cert"])
+        .arg(&certificate)
+        .args(["portfolio", "--config", "bl_default"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", output_text(&output));
+    assert!(
+        output_text(&output).contains("cannot check liveness properties"),
+        "{}",
+        output_text(&output)
+    );
+    assert!(
+        !certificate.exists(),
+        "invalid portfolio emitted a certificate"
+    );
+}
+
+#[test]
 fn unknown_does_not_emit_a_certificate() {
-    for engine in ["rlive"] {
+    for engine in ["rlive", "l2s", "portfolio"] {
         let directory = tempfile::tempdir().unwrap();
         let certificate = directory.path().join("unknown.aag");
         let output = run_engine(
@@ -275,12 +328,49 @@ fn unknown_does_not_emit_a_certificate() {
 }
 
 #[test]
+fn portfolio_returns_when_its_worker_exhausts_the_bound() {
+    for profile in ["live_rlive", "live_l2s"] {
+        let directory = tempfile::tempdir().unwrap();
+        let certificate = directory.path().join("bounded.aag");
+        let start = Instant::now();
+        let output = run_engine(
+            "multistage",
+            &[
+                "portfolio",
+                "--config",
+                profile,
+                "--end",
+                "0",
+                "--time-limit",
+                "5",
+            ],
+            false,
+            Some(&certificate),
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).ends_with("UNKNOWN\n"),
+            "{profile}: {}",
+            output_text(&output)
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(4),
+            "{profile}: portfolio waited for its own timeout after the worker finished: {}",
+            output_text(&output)
+        );
+        assert!(
+            !certificate.exists(),
+            "{profile}: Unknown emitted a certificate"
+        );
+    }
+}
+
+#[test]
 fn unsupported_liveness_modes_fail_without_a_certificate() {
     for (model, engine, diagnostic) in [
         (
             "constant_false",
             "ic3",
-            "liveness properties require the rlive engine",
+            "liveness properties require the rlive or l2s engine",
         ),
         (
             "multiple_justice_properties",
@@ -292,6 +382,12 @@ fn unsupported_liveness_modes_fail_without_a_certificate() {
             "rlive",
             "mixed safety and liveness",
         ),
+        (
+            "multiple_justice_properties",
+            "l2s",
+            "multiple justice properties are unsupported",
+        ),
+        ("mixed_safety_liveness", "l2s", "mixed safety and liveness"),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let certificate = directory.path().join("unsupported.aag");
@@ -322,7 +418,7 @@ fn certify_option_runs_the_configured_checker() {
         eprintln!("CERTIFAIGER is unset; skipping --certify integration");
         return;
     };
-    for engine in ["rlive"] {
+    for engine in ["rlive", "l2s", "portfolio"] {
         let output = Command::new(env!("CARGO_BIN_EXE_ric3"))
             .arg("check")
             .arg(fixture("generalized_fairness"))
@@ -348,7 +444,7 @@ fn checker_rejects_corrupted_invariant_and_rank() {
         return;
     };
     let directory = tempfile::tempdir().unwrap();
-    for engine in ["rlive"] {
+    for engine in ["rlive", "l2s"] {
         let proof_path = directory.path().join(format!("{engine}-proof.aag"));
         let output = run_engine("transient", &[engine], false, Some(&proof_path));
         assert!(
@@ -460,7 +556,7 @@ fn binary_aiger_model_produces_a_checkable_certificate() {
     let directory = tempfile::tempdir().unwrap();
     let model = directory.path().join("model.aig");
     Aig::from_file(fixture("generalized_fairness")).to_file(&model, false);
-    for engine in ["rlive"] {
+    for engine in ["rlive", "l2s", "portfolio"] {
         let proof = directory.path().join(format!("{engine}-proof.aag"));
         let output = Command::new(env!("CARGO_BIN_EXE_ric3"))
             .arg("check")

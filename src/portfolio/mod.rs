@@ -14,7 +14,7 @@ use crate::{
     Engine, EngineBase, McBlCertificate, McCertificate, McResult, McState, MpMcResult,
     create_bl_engine,
 };
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use clap::{Args, Parser};
 use derive_more::{Deref, DerefMut};
 use giputils::hash::GHashMap;
@@ -134,6 +134,11 @@ impl Worker {
 impl Portfolio {
     pub fn new(mut ts: Transys, sym: VarSymbols, cfg: PortfolioConfig) -> anyhow::Result<Self> {
         cfg.validate(ts.num_prop());
+        let liveness = !ts.justice.is_empty();
+        ensure!(
+            !liveness || !cfg.share_lemma,
+            "lemma sharing is unsupported between liveness engines with different state spaces"
+        );
         let mut rst = Restore::new(&ts);
         let ots = ts.clone();
         ts.filter_props(&cfg.prop, &mut rst);
@@ -141,17 +146,31 @@ impl Portfolio {
         let mut engines = Vec::new();
         let mut new_engine = |name, args: &str| {
             let argv: Vec<_> = iter::once("").chain(args.split_whitespace()).collect();
-            let cfg = EngineConfig::try_parse_from(argv)?;
+            let mut worker_cfg = EngineConfig::try_parse_from(argv)?;
+            ensure!(
+                worker_cfg.is_liveness() == liveness,
+                "portfolio worker `{name}` cannot check {} properties",
+                if liveness { "liveness" } else { "safety" }
+            );
+            if liveness {
+                worker_cfg.start = cfg.start;
+                worker_cfg.end = cfg.end;
+                worker_cfg.step = cfg.step;
+            }
             engines.push(Worker {
                 name,
-                cfg,
+                cfg: worker_cfg,
                 args: args.to_string(),
                 cert_rx: None,
                 state: McResult::default(),
             });
             anyhow::Ok(())
         };
-        let config = cfg.config.as_deref().unwrap_or("bl_default");
+        let config = cfg.config.as_deref().unwrap_or(if liveness {
+            "live_default"
+        } else {
+            "bl_default"
+        });
         let worker_cfgs = WorkerConfigs::from_toml(include_str!("portfolio.toml"), config);
         for (name, args) in worker_cfgs.iter_args(true) {
             new_engine(name.clone(), &args)
@@ -264,7 +283,11 @@ impl Portfolio {
                 McBlCertificate::UNSAT(proof) => {
                     McBlCertificate::UNSAT(self.rst.restore_proof(proof, &self.ots))
                 }
-                McBlCertificate::SAT(cex) => McBlCertificate::SAT(self.rst.restore_cex(&cex)),
+                // Liveness engines add monitor state; project it away first.
+                McBlCertificate::SAT(cex) => McBlCertificate::SAT(
+                    self.rst
+                        .restore_cex(&cex.filter(|l| self.rst.try_restore(l).is_some())),
+                ),
             };
             Some(McCertificate::Bl(cert))
         } else {
