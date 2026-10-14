@@ -35,6 +35,8 @@ fn run_cli(bad: u8, args: &[&str]) -> String {
 fn ic3_reports_reached_bound_without_proof() {
     let stdout = run_cli(3, &["ic3", "--end", "2"]);
     assert!(stdout.contains("\nUNKNOWN(p0)\n"), "{stdout}");
+    // The verdict on all properties comes last, after the log.
+    assert!(stdout.ends_with("\nUNKNOWN\n"), "{stdout}");
     assert!(
         stdout.contains("IC3 reached bound 2, stopping search"),
         "{stdout}"
@@ -61,6 +63,7 @@ fn ic3_keeps_counterexamples_found_beyond_the_bound() {
         "{stdout}"
     );
     assert!(stdout.contains("\nSAT(p0)\n"), "{stdout}");
+    assert!(stdout.ends_with("\nSAT\n"), "{stdout}");
     assert!(!stdout.contains("reached bound"), "{stdout}");
 }
 

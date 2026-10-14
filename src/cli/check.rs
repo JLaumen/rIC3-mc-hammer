@@ -84,6 +84,7 @@ impl CertTracerIf for CertTracer {
     }
 }
 
+/// Prints the result of each property as it is decided, when the engine checks them apart.
 struct ResultTracer;
 
 impl TracerIf for ResultTracer {}
@@ -114,18 +115,19 @@ pub fn check(mut chk: CheckConfig, cfg: EngineConfig) -> anyhow::Result<()> {
 
     let tui = chk.ui.then(|| UiRenderer::new(cfg.as_ref())).flatten();
     let mut frontend = frontend_from_model(&chk.model)?;
+    let (mut ts, symbols) = frontend.ts();
+    info!("origin ts has {}", ts.statistic());
+    // Engines check one property: several bad properties are checked together, as their
+    // disjunction, unless `--prop` selects one. The frontend keeps them apart, so a
+    // counterexample names the one it violates.
+    let together = ts.bad.len() > 1 && cfg.prop.is_empty();
+    if together {
+        ts.compress_bads();
+    }
     let is_portfolio = cfg.is_portfolio();
     let mut engine: Box<dyn Engine> = match cfg.clone() {
-        EngineConfig::Portfolio(pcfg) => {
-            let (ts, symbols) = frontend.ts();
-            info!("origin ts has {}", ts.statistic());
-            Box::new(Portfolio::new(ts, symbols, pcfg)?)
-        }
-        _ => {
-            let (ts, symbols) = frontend.ts();
-            info!("origin ts has {}", ts.statistic());
-            create_bl_engine(cfg.clone(), ts, symbols)
-        }
+        EngineConfig::Portfolio(pcfg) => Box::new(Portfolio::new(ts, symbols, pcfg)?),
+        _ => create_bl_engine(cfg.clone(), ts, symbols),
     };
 
     if !is_portfolio {
@@ -137,7 +139,9 @@ pub fn check(mut chk: CheckConfig, cfg: EngineConfig) -> anyhow::Result<()> {
     if let Some(tui) = tui.clone() {
         engine.set_ui(tui);
     }
-    engine.add_tracer(Box::new(ResultTracer));
+    if !together {
+        engine.add_tracer(Box::new(ResultTracer));
+    }
     if chk.need_cert() {
         engine.add_tracer(Box::new(CertTracer {
             frontend: Mutex::new(frontend),
@@ -145,11 +149,11 @@ pub fn check(mut chk: CheckConfig, cfg: EngineConfig) -> anyhow::Result<()> {
         }));
     }
 
-    if is_portfolio {
-        engine.check();
+    let res = if is_portfolio {
+        engine.check()
     } else {
         let interrupt = install_interrupt_handler(engine.get_ctrl());
-        engine.check();
+        let res = engine.check();
         engine.statistic();
         if interrupt.is_interrupted() {
             if let Some(tui) = tui {
@@ -157,6 +161,25 @@ pub fn check(mut chk: CheckConfig, cfg: EngineConfig) -> anyhow::Result<()> {
             }
             exit(130);
         }
-    }
+        res
+    };
+    let checked: Vec<_> = if cfg.prop.is_empty() {
+        res.to_vec()
+    } else {
+        cfg.prop.iter().map(|&p| res[p]).collect()
+    };
+    println!("{}", verdict(&checked));
     Ok(())
+}
+
+/// The verdict on all checked properties, the last line of the output: `SAT` if one of them
+/// is violated, `UNSAT` if all hold, `UNKNOWN` otherwise.
+fn verdict(results: &[McResult]) -> &'static str {
+    if results.iter().any(McResult::is_sat) {
+        "SAT"
+    } else if results.iter().all(McResult::is_unsat) {
+        "UNSAT"
+    } else {
+        "UNKNOWN"
+    }
 }
