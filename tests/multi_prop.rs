@@ -58,6 +58,14 @@ fn run_cli(suffix: &str, content: &str, args: &[&str]) -> (bool, String, String)
     )
 }
 
+/// The per-property lines, sorted, and the verdict on all of them, the last line.
+fn results(stdout: &str) -> (Vec<&str>, &str) {
+    let mut lines: Vec<_> = stdout.lines().collect();
+    let verdict = lines.pop().unwrap_or_default();
+    lines.sort();
+    (lines, verdict)
+}
+
 #[test]
 fn cli_parses_single_and_multiple_props() {
     let cfg = EngineConfig::try_parse_from(["", "ic3"]).unwrap();
@@ -77,49 +85,28 @@ fn cli_parses_single_and_multiple_props() {
 }
 
 #[test]
-fn single_prop_engines_reject_multi_prop_models_without_single_prop() {
+fn single_prop_engines_check_multi_prop_models_together() {
     for engine in ["ic3", "kind", "bmc"] {
-        // Without --prop on the multi-prop counter
-        let (ok, stdout, stderr) = run_cli(".aag", &multi_counter(), &[engine]);
-        assert!(
-            !ok && (stdout.clone() + &stderr)
-                .contains("current engine does not support solving multiple properties"),
-            "engine={engine} without --prop should fail:\n{stdout}\n{stderr}"
-        );
+        // Without --prop, all properties at once: only the verdict on all of them
+        for model in [multi_counter(), MULTI_AAG.to_string()] {
+            let (ok, stdout, stderr) = run_cli(".aag", &model, &[engine]);
+            assert!(ok, "engine={engine}\n{stdout}\n{stderr}");
+            assert_eq!(stdout, "SAT\n", "engine={engine}");
+        }
 
-        // With multiple --prop (comma-separated)
-        let (ok, stdout, stderr) = run_cli(".aag", &multi_counter(), &[engine, "--prop", "0,1"]);
-        assert!(
-            !ok && (stdout.clone() + &stderr)
-                .contains("current engine does not support solving multiple properties"),
-            "engine={engine} with --prop 0,1 should fail:\n{stdout}\n{stderr}"
-        );
-
-        // With multiple --prop (space-separated)
-        let (ok, stdout, stderr) = run_cli(".aag", &multi_counter(), &[engine, "--prop", "0", "2"]);
-        assert!(
-            !ok && (stdout.clone() + &stderr)
-                .contains("current engine does not support solving multiple properties"),
-            "engine={engine} with --prop 0 2 should fail:\n{stdout}\n{stderr}"
-        );
-    }
-
-    for engine in ["ic3", "kind", "bmc"] {
-        // Without --prop on multi-prop aag
-        let (ok, stdout, stderr) = run_cli(".aag", MULTI_AAG, &[engine]);
-        assert!(
-            !ok && (stdout.clone() + &stderr)
-                .contains("current engine does not support solving multiple properties"),
-            "engine={engine} on .aag without --prop should fail:\n{stdout}\n{stderr}"
-        );
-
-        // With multiple --prop on multi-prop aag
-        let (ok, stdout, stderr) = run_cli(".aag", MULTI_AAG, &[engine, "--prop", "0,1"]);
-        assert!(
-            !ok && (stdout.clone() + &stderr)
-                .contains("current engine does not support solving multiple properties"),
-            "engine={engine} on .aag with --prop 0,1 should fail:\n{stdout}\n{stderr}"
-        );
+        // With multiple --prop (comma- or space-separated)
+        for props in [&["0,1"][..], &["0", "2"]] {
+            let (ok, stdout, stderr) = run_cli(
+                ".aag",
+                &multi_counter(),
+                &[&[engine, "--prop"], props].concat(),
+            );
+            assert!(
+                !ok && (stdout.clone() + &stderr)
+                    .contains("current engine does not support solving multiple properties"),
+                "engine={engine} with --prop {props:?} should fail:\n{stdout}\n{stderr}"
+            );
+        }
     }
 }
 
@@ -128,11 +115,19 @@ fn single_prop_engines_check_selected_prop_on_multi_prop_models() {
     for engine in ["ic3", "kind"] {
         let (ok, stdout, stderr) = run_cli(".aag", &multi_counter(), &[engine, "--prop", "0"]);
         assert!(ok, "engine={engine}\n{stdout}\n{stderr}");
-        assert_eq!(stdout.trim(), "UNSAT(p0)", "engine={engine}");
+        assert_eq!(
+            results(&stdout),
+            (vec!["UNSAT(p0)"], "UNSAT"),
+            "engine={engine}"
+        );
 
         let (ok, stdout, stderr) = run_cli(".aag", &multi_counter(), &[engine, "--prop", "1"]);
         assert!(ok, "engine={engine}\n{stdout}\n{stderr}");
-        assert_eq!(stdout.trim(), "SAT(p1)", "engine={engine}");
+        assert_eq!(
+            results(&stdout),
+            (vec!["SAT(p1)"], "SAT"),
+            "engine={engine}"
+        );
     }
 
     let (ok, stdout, stderr) = run_cli(
@@ -141,7 +136,7 @@ fn single_prop_engines_check_selected_prop_on_multi_prop_models() {
         &["bmc", "--prop", "0", "--end", "5"],
     );
     assert!(ok, "{stdout}\n{stderr}");
-    assert_eq!(stdout.trim(), "UNKNOWN(p0)");
+    assert_eq!(results(&stdout), (vec!["UNKNOWN(p0)"], "UNKNOWN"));
 
     let (ok, stdout, stderr) = run_cli(
         ".aag",
@@ -149,16 +144,24 @@ fn single_prop_engines_check_selected_prop_on_multi_prop_models() {
         &["bmc", "--prop", "1", "--end", "5"],
     );
     assert!(ok, "{stdout}\n{stderr}");
-    assert_eq!(stdout.trim(), "SAT(p1)");
+    assert_eq!(results(&stdout), (vec!["SAT(p1)"], "SAT"));
 
     for engine in ["ic3", "kind"] {
         let (ok, stdout, stderr) = run_cli(".aag", MULTI_AAG, &[engine, "--prop", "0"]);
         assert!(ok, "engine={engine}\n{stdout}\n{stderr}");
-        assert_eq!(stdout.trim(), "UNSAT(p0)", "engine={engine}");
+        assert_eq!(
+            results(&stdout),
+            (vec!["UNSAT(p0)"], "UNSAT"),
+            "engine={engine}"
+        );
 
         let (ok, stdout, stderr) = run_cli(".aag", MULTI_AAG, &[engine, "--prop", "1"]);
         assert!(ok, "engine={engine}\n{stdout}\n{stderr}");
-        assert_eq!(stdout.trim(), "SAT(p1)", "engine={engine}");
+        assert_eq!(
+            results(&stdout),
+            (vec!["SAT(p1)"], "SAT"),
+            "engine={engine}"
+        );
     }
 }
 

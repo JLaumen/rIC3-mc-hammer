@@ -109,4 +109,7 @@ pub fn check(model: &Path, args: &[&str], expected: &str, certify: bool) {
         })
         .collect();
     assert_eq!(results, [expected], "{context}");
+    // The verdict on all checked properties comes last.
+    let verdict = expected.split('(').next();
+    assert_eq!(stdout.lines().last(), verdict, "{context}");
 }

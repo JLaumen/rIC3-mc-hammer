@@ -88,7 +88,7 @@ fn portfolio_proves_safe_with_cert() {
         Duration::from_secs(25),
     );
     assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
-    assert_eq!(stdout.trim(), "UNSAT(p0)", "stderr:\n{stderr}");
+    assert_eq!(stdout, "UNSAT(p0)\nUNSAT\n", "stderr:\n{stderr}");
     assert!(
         fs::metadata(&cert).is_ok_and(|m| m.len() > 0),
         "expected non-empty proof certificate at {}",
@@ -112,7 +112,7 @@ fn portfolio_refutes_unsafe_with_cert() {
         Duration::from_secs(25),
     );
     assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
-    assert_eq!(stdout.trim(), "SAT(p0)", "stderr:\n{stderr}");
+    assert_eq!(stdout, "SAT(p0)\nSAT\n", "stderr:\n{stderr}");
     assert!(
         fs::metadata(&cert).is_ok_and(|m| m.len() > 0),
         "expected non-empty counterexample witness at {}",
@@ -128,7 +128,7 @@ fn portfolio_share_lemma_proves_safe() {
         Duration::from_secs(25),
     );
     assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
-    assert_eq!(stdout.trim(), "UNSAT(p0)", "stderr:\n{stderr}");
+    assert_eq!(stdout, "UNSAT(p0)\nUNSAT\n", "stderr:\n{stderr}");
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn portfolio_timeout_with_cert_returns_unknown_without_panic() {
         Duration::from_secs(15),
     );
     assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
-    assert_eq!(stdout.trim(), "UNKNOWN(p0)", "stderr:\n{stderr}");
+    assert_eq!(stdout, "UNKNOWN(p0)\nUNKNOWN\n", "stderr:\n{stderr}");
     assert!(
         !cert.exists(),
         "certificate file should not be written when result is UNKNOWN"
