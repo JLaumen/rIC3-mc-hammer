@@ -1,0 +1,185 @@
+use crate::{
+    Engine, bmc::BMCConfig, ic3::IC3Config, kind::KindConfig, portfolio::PortfolioConfig,
+    rlive::RliveConfig,
+};
+use clap::{ArgAction, Args, Parser};
+use derive_more::{Deref, DerefMut};
+use enum_as_inner::EnumAsInner;
+use giputils::hash::{GHashMap, GHashSet};
+use serde::{Deserialize, Serialize};
+use std::{iter, time::Instant};
+use strum::AsRefStr;
+
+#[derive(Parser, Debug, Clone, Serialize, Deserialize)]
+pub struct EngineConfigBase {
+    /// Index of the property to check; without it, all are checked (not supported by general)
+    #[arg(long = "prop", value_delimiter = ',', num_args = 1..)]
+    pub prop: Vec<usize>,
+
+    /// First bound to check (bmc only)
+    #[arg(long = "start", default_value_t = 0)]
+    pub start: usize,
+
+    /// Last bound to check (ignored by the portfolio on safety properties)
+    #[arg(long = "end", default_value_t = usize::MAX)]
+    pub end: usize,
+
+    /// Distance between the bounds to check (bmc only)
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+    pub step: u32,
+
+    /// Random seed (the portfolio gives each worker its own)
+    #[arg(long, default_value_t = 0)]
+    pub rseed: u64,
+
+    /// Time limit in seconds (ignored by kind)
+    #[arg(long)]
+    pub time_limit: Option<u64>,
+}
+
+impl EngineConfigBase {
+    pub fn time_limit_hit(&self, start: Instant) -> bool {
+        self.time_limit
+            .is_some_and(|t| start.elapsed().as_secs() >= t)
+    }
+
+    pub fn validate<E: Engine>(&self, num_prop: usize) {
+        assert!(
+            self.start <= self.end,
+            "start ({}) cannot be greater than end ({})",
+            self.start,
+            self.end
+        );
+        let mut seen = GHashSet::new();
+        for &p in &self.prop {
+            assert!(
+                p < num_prop,
+                "property ID {p} out of range (model has {num_prop} properties)"
+            );
+            assert!(seen.insert(p), "duplicate property ID {p}");
+        }
+        if !E::support_multi_prop() {
+            let is_multi = self.prop.len() > 1 || (self.prop.is_empty() && num_prop > 1);
+            assert!(
+                !is_multi,
+                "current engine does not support solving multiple properties"
+            );
+        }
+    }
+}
+
+impl Default for EngineConfigBase {
+    fn default() -> Self {
+        Self {
+            prop: Vec::new(),
+            start: 0,
+            end: usize::MAX,
+            step: 1,
+            rseed: 0,
+            time_limit: None,
+        }
+    }
+}
+
+#[derive(Parser, Clone, Debug, Serialize, Deserialize, AsRefStr, EnumAsInner, Deref, DerefMut)]
+#[deref(forward)]
+#[deref_mut(forward)]
+pub enum EngineConfig {
+    /// IC3, for bad-state properties
+    IC3(IC3Config),
+    /// K-induction, for bad-state properties
+    Kind(KindConfig),
+    /// Bounded model checking, for bad-state properties; finds counterexamples only
+    BMC(BMCConfig),
+    /// Ordered regions found with IC3, for one justice property (CAV'24 https://doi.org/10.1007/978-3-031-65627-9_12)
+    Rlive(RliveConfig),
+    /// Several engines in parallel, for bad-state properties or one justice property (recommended)
+    Portfolio(PortfolioConfig),
+}
+
+#[derive(Args, Clone, Debug, Serialize, Deserialize)]
+pub struct PreprocConfig {
+    /// Preprocess the model; false also turns off the steps below
+    #[arg(long = "preproc", action = ArgAction::Set, default_value_t = true)]
+    pub preproc: bool,
+
+    /// Preprocessing: eliminate variables (bounded variable elimination)
+    #[arg(long = "bve", action = ArgAction::Set, default_value_t = true)]
+    pub bve: bool,
+
+    /// Preprocessing: merge equivalent gates (functional reduction)
+    #[arg(long = "frts", action = ArgAction::Set, default_value_t = true)]
+    pub frts: bool,
+
+    /// Time limit for --frts in seconds
+    #[arg(long = "frts-tl", default_value_t = 1000)]
+    pub frts_tl: u64,
+
+    /// Preprocessing: merge equivalent latches (signal correspondence)
+    #[arg(long = "scorr", action = ArgAction::Set, default_value_t = true)]
+    pub scorr: bool,
+
+    /// Time limit for --scorr in seconds
+    #[arg(long = "scorr-tl", default_value_t = 200)]
+    pub scorr_tl: u64,
+}
+
+impl Default for PreprocConfig {
+    fn default() -> Self {
+        Self {
+            preproc: true,
+            bve: true,
+            frts: true,
+            frts_tl: 1000,
+            scorr: true,
+            scorr_tl: 200,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct WorkerConfigs {
+    configs: GHashMap<String, String>,
+}
+
+impl WorkerConfigs {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_toml(toml: &str, config: &str) -> Self {
+        let mut portfolio_config: GHashMap<String, GHashMap<String, String>> =
+            toml::from_str(toml).unwrap();
+        let Some(configs) = portfolio_config.remove(config) else {
+            panic!("unknown worker config `{config}`");
+        };
+        Self { configs }
+    }
+
+    pub fn len(&self) -> usize {
+        self.configs.len()
+    }
+
+    pub fn iter_args(&self, auto_rseed: bool) -> impl Iterator<Item = (String, String)> + '_ {
+        self.configs
+            .iter()
+            .enumerate()
+            .map(move |(idx, (name, args))| {
+                let args = if auto_rseed {
+                    format!("{args} --rseed {}", idx + 1)
+                } else {
+                    args.clone()
+                };
+                (name.clone(), args)
+            })
+    }
+
+    pub fn iter(&self, auto_rseed: bool) -> impl Iterator<Item = (String, EngineConfig)> + '_ {
+        self.iter_args(auto_rseed).map(|(name, args)| {
+            let argv = iter::once("").chain(args.split_whitespace());
+            let cfg = EngineConfig::try_parse_from(argv)
+                .unwrap_or_else(|err| panic!("invalid worker config `{name}`: {err}"));
+            (name, cfg)
+        })
+    }
+}
