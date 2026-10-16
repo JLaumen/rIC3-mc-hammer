@@ -3,6 +3,7 @@
 pub mod bmc;
 pub mod config;
 pub mod frontend;
+pub mod general;
 pub mod gipsat;
 pub mod ic3;
 pub mod kind;

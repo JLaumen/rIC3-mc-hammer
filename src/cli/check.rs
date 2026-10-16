@@ -1,4 +1,5 @@
 use crate::logger_init;
+use aig::Aig;
 use anyhow::{Context, bail};
 use clap::{ArgAction, Parser};
 use log::{Level, info};
@@ -6,7 +7,8 @@ use rIC3::{
     Engine, McBlCertificate, McCertificate, McResult, McState,
     config::EngineConfig,
     create_bl_engine,
-    frontend::{Frontend, certificate_check, frontend_from_model},
+    frontend::{Frontend, aig::AigFrontend, certificate_check, frontend_from_model},
+    general::General,
     portfolio::Portfolio,
     tracer::{CertTracerIf, LogTracer, StateTracerIf, TracerIf},
     transys::TransysIf,
@@ -139,27 +141,8 @@ pub fn check(mut chk: CheckConfig, cfg: EngineConfig) -> anyhow::Result<()> {
     info!("the model to be checked: {}", chk.model.display());
 
     let tui = chk.ui.then(|| UiRenderer::new(cfg.as_ref())).flatten();
-    let mut frontend = frontend_from_model(&chk.model)?;
-    let (mut ts, symbols) = frontend.ts();
-    info!("origin ts has {}", ts.statistic());
-    if !ts.justice.is_empty() && !cfg.is_liveness() && !cfg.is_portfolio() {
-        bail!("liveness properties require the rlive or l2s engine, or the portfolio");
-    }
-    if ts.justice.is_empty() && cfg.is_liveness() {
-        bail!("the {} engine requires a justice property", cfg.as_ref());
-    }
-    // Engines check one property: several bad properties are checked together, as their
-    // disjunction, unless `--prop` selects one. The frontend keeps them apart, so a
-    // counterexample names the one it violates.
-    let together = ts.bad.len() > 1 && cfg.prop.is_empty();
-    if together {
-        ts.compress_bads();
-    }
+    let (frontend, mut engine, together) = engine(&chk.model, &cfg)?;
     let is_portfolio = cfg.is_portfolio();
-    let mut engine: Box<dyn Engine> = match cfg.clone() {
-        EngineConfig::Portfolio(pcfg) => Box::new(Portfolio::new(ts, symbols, pcfg)?),
-        _ => create_bl_engine(cfg.clone(), ts, symbols),
-    };
 
     if !is_portfolio {
         engine.add_tracer(Box::new(LogTracer::new(cfg.as_ref())));
@@ -206,6 +189,60 @@ pub fn check(mut chk: CheckConfig, cfg: EngineConfig) -> anyhow::Result<()> {
     };
     println!("{}", verdict(&checked));
     Ok(())
+}
+
+/// The frontend of `model` and the engine `cfg` on it, and whether the engine checks all
+/// properties together, reporting only the verdict on all of them.
+fn engine(
+    model: &PathBuf,
+    cfg: &EngineConfig,
+) -> anyhow::Result<(Box<dyn Frontend>, Box<dyn Engine>, bool)> {
+    if let EngineConfig::General(gcfg) = cfg {
+        if !model
+            .extension()
+            .is_some_and(|ext| ext == "aig" || ext == "aag")
+        {
+            bail!("the general engine requires an AIGER model (.aig or .aag)");
+        }
+        if !gcfg.prop.is_empty() {
+            bail!(
+                "the general engine checks all safety and justice properties; --prop is unsupported"
+            );
+        }
+        let mut frontend = AigFrontend::new_general(Aig::try_from_file(model)?);
+        let sizes = frontend.justice_sizes();
+        let fairness = frontend.fairness_size();
+        let (ts, _) = frontend.ts();
+        info!(
+            "origin ts has {}; {} justice groups and {} fairness signals",
+            ts.statistic(),
+            sizes.len(),
+            fairness
+        );
+        let engine = General::new(gcfg.clone(), ts, sizes, fairness);
+        return Ok((Box::new(frontend), Box::new(engine), true));
+    }
+    let mut frontend = frontend_from_model(model)?;
+    let (mut ts, symbols) = frontend.ts();
+    info!("origin ts has {}", ts.statistic());
+    if !ts.justice.is_empty() && !cfg.is_liveness() && !cfg.is_portfolio() {
+        bail!("liveness properties require the rlive or l2s engine, or the portfolio");
+    }
+    if ts.justice.is_empty() && cfg.is_liveness() {
+        bail!("the {} engine requires a justice property", cfg.as_ref());
+    }
+    // Engines check one property: several bad properties are checked together, as their
+    // disjunction, unless `--prop` selects one. The frontend keeps them apart, so a
+    // counterexample names the one it violates.
+    let together = ts.bad.len() > 1 && cfg.prop.is_empty();
+    if together {
+        ts.compress_bads();
+    }
+    let engine: Box<dyn Engine> = match cfg.clone() {
+        EngineConfig::Portfolio(pcfg) => Box::new(Portfolio::new(ts, symbols, pcfg)?),
+        _ => create_bl_engine(cfg.clone(), ts, symbols),
+    };
+    Ok((frontend, engine, together))
 }
 
 /// The verdict on all checked properties, the last line of the output: `SAT` if one of them
