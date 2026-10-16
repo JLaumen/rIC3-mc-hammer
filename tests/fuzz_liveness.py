@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
-"""Compare tiny random liveness models against an explicit-state SCC oracle.
+"""Compare tiny random models against an explicit-state safety/SCC oracle.
 
 Build rIC3 first, then run, for example:
   CERTIFAIGER_BIN=../certifaiger/bin python3 tests/fuzz_liveness.py --cases 100 --engine l2s
+  CERTIFAIGER_BIN=../certifaiger/bin python3 tests/fuzz_liveness.py --cases 100 --engine general
 
 Every UNSAT result must have a certificate accepted by the external checker.
 Every SAT witness is checked by the upstream AIGER simulator (aigsim).
-SAT means a reachable infinite run satisfying every justice/fairness signal
-infinitely often. Constraint-violating state/input edges are excluded entirely.
+SAT means a reachable safety violation or an infinite run satisfying the global
+fairness signals and every component of any one justice group infinitely often.
+Constraint-violating state/input edges are excluded entirely. The general engine
+gets multiple safety signals and justice groups; other engines retain the
+original single-group generator. Empty groups are generated only with fairness,
+so every generated justice property has a Certifaiger ranking slot.
 Models and logs are retained under target/liveness-fuzz for reproduction.
 """
 
 import argparse
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -34,20 +41,23 @@ class Model:
     justice: list
     fairness: list
     constraints: list
+    bads: list
 
     def aag(self):
         latches = len(self.resets)
         lines = [
             f"aag {self.inputs + latches + len(self.gates)} {self.inputs} "
-            f"{latches} 0 {len(self.gates)} 0 {len(self.constraints)} 1 {len(self.fairness)}"
+            f"{latches} 0 {len(self.gates)} {len(self.bads)} {len(self.constraints)} "
+            f"{len(self.justice)} {len(self.fairness)}"
         ]
         lines.extend(str(2 * (i + 1)) for i in range(self.inputs))
         for index, (reset, next_lit) in enumerate(zip(self.resets, self.nexts)):
             literal = 2 * (self.inputs + index + 1)
             lines.append(f"{literal} {next_lit} {literal if reset is None else reset}")
-        lines.extend(map(str, self.constraints))
-        lines.append(str(len(self.justice)))
-        lines.extend(map(str, self.justice + self.fairness))
+        lines.extend(map(str, self.bads + self.constraints))
+        lines.extend(str(len(group)) for group in self.justice)
+        lines.extend(str(literal) for group in self.justice for literal in group)
+        lines.extend(map(str, self.fairness))
         for index, (left, right) in enumerate(self.gates):
             literal = 2 * (self.inputs + latches + index + 1)
             lines.append(f"{literal} {left} {right}")
@@ -55,8 +65,9 @@ class Model:
         return "\n".join(lines) + "\n"
 
     def graph(self):
-        """Enumerate state/input transitions and acceptance bit masks."""
+        """Enumerate allowed state/input transitions and property bit masks."""
         graph = [[] for _ in range(1 << len(self.resets))]
+        acceptance = self.fairness + [lit for group in self.justice for lit in group]
         for state in range(len(graph)):
             for input_value in range(1 << self.inputs):
                 values = [False]
@@ -73,12 +84,14 @@ class Model:
                 next_state = sum(int(evaluate(lit)) << i for i, lit in enumerate(self.nexts))
                 labels = sum(
                     int(evaluate(lit)) << i
-                    for i, lit in enumerate(self.justice + self.fairness)
+                    for i, lit in enumerate(acceptance)
                 )
-                graph[state].append((next_state, labels))
+                bads = sum(int(evaluate(lit)) << i for i, lit in enumerate(self.bads))
+                graph[state].append((next_state, labels, bads))
         return graph
 
-    def oracle(self):
+    def violated_properties(self):
+        """Return every property with a finite safety or infinite liveness witness."""
         graph = self.graph()
         initial = {
             state
@@ -91,40 +104,54 @@ class Model:
         reachable = set(initial)
         pending = list(initial)
         while pending:
-            for target, _ in graph[pending.pop()]:
+            for target, _, _ in graph[pending.pop()]:
                 if target not in reachable:
                     reachable.add(target)
                     pending.append(target)
+
+        violated = set()
+        for source in reachable:
+            for _, _, bads in graph[source]:
+                violated.update(f"b{i}" for i in range(len(self.bads)) if bads & (1 << i))
 
         # Tiny graphs permit a transparent transitive-closure SCC construction.
         closure = []
         for origin in range(len(graph)):
             seen, pending = {origin}, [origin]
             while pending:
-                for target, _ in graph[pending.pop()]:
+                for target, _, _ in graph[pending.pop()]:
                     if target not in seen:
                         seen.add(target)
                         pending.append(target)
             closure.append(seen)
         remaining = set(reachable)
-        all_labels = (1 << (len(self.justice) + len(self.fairness))) - 1
+        fairness_mask = (1 << len(self.fairness)) - 1
+        required = []
+        offset = len(self.fairness)
+        for group in self.justice:
+            required.append(fairness_mask | (((1 << len(group)) - 1) << offset))
+            offset += len(group)
         while remaining:
             origin = min(remaining)
             component = {s for s in reachable if s in closure[origin] and origin in closure[s]}
             remaining -= component
             labels, edges = 0, 0
             for source in component:
-                for target, mask in graph[source]:
+                for target, mask, _ in graph[source]:
                     if target in component:
                         labels |= mask
                         edges += 1
             # Every internal edge of an SCC can recur along one infinite walk.
-            if edges and labels == all_labels:
-                return "SAT"
-        return "UNSAT"
+            if edges:
+                violated.update(f"j{i}" for i, mask in enumerate(required)
+                                if labels & mask == mask)
+        return violated
+
+    def oracle(self):
+        return "SAT" if self.violated_properties() else "UNSAT"
 
 
-def generate(seed):
+def generate(seed, general=False):
     rng = random.Random(seed)
     inputs, latches = rng.randrange(3), rng.randrange(1, 4)
     resets = [rng.choice([0, 0, 1, None]) for _ in range(latches)]
@@ -138,20 +165,55 @@ def generate(seed):
         return rng.randrange(2 if rng.random() < 0.12 else bound)
 
     nexts = [signal() for _ in range(latches)]
-    justice = [signal() for _ in range(rng.randrange(1, 4))]
-    fairness = [signal() for _ in range(rng.randrange(1, 3))] if rng.random() < 0.35 else []
+    if general:
+        kind = rng.choice(["safety", "liveness", "mixed", "mixed"])
+        bads = [signal() for _ in range(rng.randrange(1, 4))] if kind != "liveness" else []
+        fairness = [signal() for _ in range(rng.randrange(1, 4))] if rng.random() < 0.6 else []
+        justice = []
+        if kind != "safety":
+            for _ in range(rng.randrange(1, 4)):
+                size = 0 if fairness and rng.random() < 0.2 else rng.randrange(1, 4)
+                justice.append([signal() for _ in range(size)])
+    else:
+        # Keep the original random draws and seeds stable for legacy engines.
+        bads = []
+        justice = [[signal() for _ in range(rng.randrange(1, 4))]]
+        fairness = [signal() for _ in range(rng.randrange(1, 3))] if rng.random() < 0.35 else []
     constraints = [signal() for _ in range(rng.randrange(1, 3))] if rng.random() < 0.3 else []
-    return Model(inputs, resets, nexts, gates, justice, fairness, constraints)
+    return Model(inputs, resets, nexts, gates, justice, fairness, constraints, bads)
+
+
+def run_logged(command, log_path, timeout, env=None):
+    """Retain exact commands and even partial output from a timed-out process."""
+    def as_text(value):
+        return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
+
+    prefix = "COMMAND: " + shlex.join(command) + "\n"
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired as error:
+        log_path.write_text(prefix + f"TIMEOUT after {timeout}s\nSTDOUT:\n"
+                            + as_text(error.stdout) + "\nSTDERR:\n" + as_text(error.stderr))
+        raise
+    except OSError as error:
+        log_path.write_text(prefix + f"EXECUTION ERROR: {error}\n")
+        raise
+    log_path.write_text(prefix + f"EXIT: {result.returncode}\nSTDOUT:\n"
+                        + result.stdout + "\nSTDERR:\n" + result.stderr)
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", type=int, default=100)
-    parser.add_argument("--engine", choices=["rlive", "l2s", "portfolio"], default="rlive")
+    parser.add_argument("--engine", choices=["rlive", "l2s", "portfolio", "general", "multi-signal"],
+                        default="rlive")
+    parser.add_argument("--max-budget", type=int, help="optional general-engine budget bound")
     parser.add_argument("--portfolio-config", help="optional portfolio worker profile")
     parser.add_argument("--aigsim", type=Path, default=os.environ.get("AIGSIM"),
                         help="upstream AIGER witness checker (otherwise CERTIFAIGER_BIN or PATH)")
-    parser.add_argument("--seed", type=int, default=260013)
+    parser.add_argument("--seed", "--start-seed", type=int, default=260013,
+                        help="first model seed; subsequent seeds are consecutive")
     parser.add_argument("--ric3", type=Path, default=ROOT / "target/debug/ric3")
     parser.add_argument("--checker", type=Path, default=os.environ.get(
         "CERTIFAIGER", str(ROOT / "scripts/check-liveness-certificate.py")))
@@ -163,6 +225,9 @@ def main():
         parser.error("--cases and --timeout must be positive")
     if args.portfolio_config and args.engine != "portfolio":
         parser.error("--portfolio-config requires --engine portfolio")
+    general = args.engine in ("general", "multi-signal")
+    if args.max_budget is not None and (not general or args.max_budget < 0):
+        parser.error("--max-budget requires general or multi-signal and a nonnegative value")
     aigsim = args.aigsim
     if aigsim is None:
         bin_dir = os.environ.get("CERTIFAIGER_BIN")
@@ -179,46 +244,63 @@ def main():
     engine_args = [args.engine]
     if args.portfolio_config:
         engine_args.extend(["--config", args.portfolio_config])
+    if args.max_budget is not None:
+        engine_args.extend(["--max-budget", str(args.max_budget)])
     engine_label = args.engine + (f"-{args.portfolio_config}" if args.portfolio_config else "")
     for case in range(args.cases):
         seed = args.seed + case
-        model = generate(seed)
-        expected = model.oracle()
+        model = generate(seed, general=general)
+        violated = model.violated_properties()
+        expected = "SAT" if violated else "UNSAT"
         outcomes[expected] += 1
-        path = args.work_dir / f"seed-{seed}.aag"
+        model_label = f"general-seed-{seed}" if general else f"seed-{seed}"
+        path = args.work_dir / f"{model_label}.aag"
         path.write_text(model.aag())
+        path.with_suffix(".oracle.json").write_text(json.dumps({
+            "seed": seed, "expected": expected, "violated_properties": sorted(violated),
+            "bads": len(model.bads), "justice_sizes": list(map(len, model.justice)),
+            "fairness": len(model.fairness), "constraints": len(model.constraints),
+        }, indent=2) + "\n")
         for mode in modes:
-            certificate = path.with_name(f"seed-{seed}-{engine_label}-preproc-{mode}.cert.aag")
+            certificate = path.with_name(f"{model_label}-{engine_label}-preproc-{mode}.cert.aag")
             certificate.unlink(missing_ok=True)
+            check_log_path = certificate.with_suffix(".check.log")
+            check_log_path.unlink(missing_ok=True)
             command = [str(ric3), "check", str(path), "--ui", "false", "--cert",
                        str(certificate), *engine_args, "--preproc", mode]
             label = f"seed={seed}, engine={engine_label}, preproc={mode}, oracle={expected}"
             log_path = certificate.with_suffix(".log")
             try:
-                result = subprocess.run(command, capture_output=True, text=True,
-                                        timeout=args.timeout, env={**os.environ, "RUST_LOG": "info"})
-                log_path.write_text(result.stdout + "\nSTDERR:\n" + result.stderr)
+                result = run_logged(command, log_path, args.timeout,
+                                    env={**os.environ, "RUST_LOG": "info"})
                 statuses = re.findall(r"^(SAT|UNSAT|UNKNOWN)$", result.stdout, re.MULTILINE)
                 if result.returncode or not statuses or statuses[-1] != expected:
                     raise RuntimeError(f"rIC3 exit={result.returncode}, status={statuses}")
                 if "panicked at" in result.stderr:
                     raise RuntimeError("a portfolio worker panicked")
                 if expected == "UNSAT":
-                    result = subprocess.run([str(checker), str(path), str(certificate)],
-                                            capture_output=True, text=True, timeout=args.timeout)
-                    certificate.with_suffix(".check.log").write_text(result.stdout + "\nSTDERR:\n" + result.stderr)
+                    result = run_logged([str(checker), str(path), str(certificate)],
+                                        check_log_path, args.timeout)
                     if result.returncode:
                         raise RuntimeError(f"certificate checker exit={result.returncode}")
                     certificates += 1
                 else:
-                    result = subprocess.run([str(aigsim), "-c", str(path), str(certificate)],
-                                            capture_output=True, text=True, timeout=args.timeout)
-                    certificate.with_suffix(".check.log").write_text(result.stdout + "\nSTDERR:\n" + result.stderr)
+                    trace = certificate.read_text().splitlines()
+                    if len(trace) < 3 or trace[0] != "1":
+                        raise RuntimeError("invalid SAT witness header")
+                    properties = trace[1].split()
+                    if not properties or any(not re.fullmatch(r"[bj]\d+", p) or p not in violated
+                                             for p in properties):
+                        raise RuntimeError(f"witness properties {properties} are not oracle-violated "
+                                           f"properties {sorted(violated)}")
+                    result = run_logged([str(aigsim), "-c", str(path), str(certificate)],
+                                        check_log_path, args.timeout)
                     if result.returncode:
                         raise RuntimeError(f"AIGER witness checker exit={result.returncode}")
                     witnesses += 1
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
-                print(f"FAIL {label}: {error}\nModel: {path}\nLog: {log_path}", file=sys.stderr)
+                print(f"FAIL {label}: {error}\nModel: {path}\nLog: {log_path}\n"
+                      f"Checker log: {check_log_path}", file=sys.stderr)
                 return 1
         if (case + 1) % 10 == 0 or case + 1 == args.cases:
             print(f"{case + 1}/{args.cases} models passed; {outcomes['SAT']} SAT, "

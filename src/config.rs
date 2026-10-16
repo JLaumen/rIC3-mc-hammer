@@ -1,6 +1,6 @@
 use crate::{
-    Engine, bmc::BMCConfig, ic3::IC3Config, kind::KindConfig, l2s::L2SConfig,
-    portfolio::PortfolioConfig, rlive::RliveConfig,
+    Engine, bmc::BMCConfig, general::GeneralConfig, ic3::IC3Config, kind::KindConfig,
+    l2s::L2SConfig, portfolio::PortfolioConfig, rlive::RliveConfig,
 };
 use clap::{ArgAction, Args, Parser};
 use derive_more::{Deref, DerefMut};
@@ -96,6 +96,9 @@ pub enum EngineConfig {
     /// liveness-to-safety reduction checked with IC3
     #[command(name = "l2s", alias = "liveness-to-safety")]
     L2S(L2SConfig),
+    /// Certifying IC3 acceptance budgets for multiple safety and justice signals (AIGER)
+    #[command(name = "general", alias = "multi-signal")]
+    General(GeneralConfig),
     /// portfolio
     Portfolio(PortfolioConfig),
 }

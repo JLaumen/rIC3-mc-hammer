@@ -14,6 +14,8 @@ justice model, `portfolio` selects `live_default`, running `rlive` and `l2s` and
 returning the first completed result with its certificate. Use `portfolio
 --config live_rlive` or `live_l2s` to run one worker through the portfolio's
 preprocessing and certificate path. Safety models keep the safety portfolio.
+The `general` engine uses IC3 acceptance budgets for multiple signals; see
+[multiple signals](multiple-signals.md).
 
 `UNSAT` means no fair accepting infinite execution
 exists. Its certificate is an ASCII AIGER witness circuit. `SAT` produces an
@@ -73,8 +75,8 @@ Certifaiger requires consecutively numbered inputs followed by latches in the
 model. For sparse ASCII AIGER models, first use AIGER's `aigtoaig` to produce a
 canonical binary model, and pass that same model to both rIC3 and the checker.
 
-Multiple justice properties and mixed safety/justice models are rejected with
-a diagnostic; split them into separate model-checking jobs. Use `rlive`, `l2s`,
+Multiple justice properties and mixed safety/justice models require the
+`general` engine; the other engines reject them. Use `rlive`, `l2s`, `general`,
 or `portfolio` for liveness; the safety engines and safety portfolio
 configurations reject justice properties, and lemma sharing between liveness
 workers is unsupported. Bounds apply to the internal IC3 queries; an

@@ -83,11 +83,9 @@ impl Transys {
         }
         let bad = aig.bads.iter().copied().collect();
         let constraint: LitVec = aig.constraints.iter().copied().collect();
-        let mut justice: LitVec = aig
-            .justice
-            .first()
-            .map(|j| j.iter().copied().collect())
-            .unwrap_or_default();
+        // All justice groups in order, then the fairness signals; `general` receives the
+        // group sizes separately.
+        let mut justice: LitVec = aig.justice.iter().flatten().copied().collect();
         justice.extend(aig.fairness.iter().copied());
         let rel = aig.cnf(compact);
         Transys {
@@ -124,11 +122,7 @@ impl Transys {
         }
         let bad = aig.bads.iter().copied().map(map_lit).collect();
         let constraint = aig.constraints.iter().copied().map(map_lit).collect();
-        let mut justice: LitVec = aig
-            .justice
-            .first()
-            .map(|j| j.iter().copied().map(map_lit).collect())
-            .unwrap_or_default();
+        let mut justice: LitVec = aig.justice.iter().flatten().copied().map(map_lit).collect();
         justice.extend(aig.fairness.iter().copied().map(map_lit));
         (
             Transys {
@@ -150,7 +144,7 @@ pub struct AigFrontend {
     ts: Transys,
     ts_symbols: VarSymbols,
     original_vars: Vec<Var>,
-    justice_size: Option<usize>,
+    justice_sizes: Vec<usize>,
     fairness_size: usize,
     original_inputs: Vec<Var>,
     original_latches: Vec<Var>,
@@ -180,12 +174,21 @@ impl Display for LivenessWitness {
 }
 
 impl AigFrontend {
-    pub fn new(mut aig: Aig) -> Self {
+    pub fn new(aig: Aig) -> Self {
         assert!(
             aig.justice.len() <= 1,
-            "multiple justice properties are unsupported; split them into separate models"
+            "multiple justice properties require the general engine"
         );
-        let justice_size = aig.justice.first().map(Vec::len);
+        Self::with_general(aig, false)
+    }
+
+    /// Keeps every safety and justice property, for the `general` engine.
+    pub fn new_general(aig: Aig) -> Self {
+        Self::with_general(aig, true)
+    }
+
+    fn with_general(mut aig: Aig, general: bool) -> Self {
+        let justice_sizes = aig.justice.iter().map(Vec::len).collect();
         let fairness_size = aig.fairness.len();
         let original_inputs = aig.inputs.clone();
         let original_latches = aig.latchs.iter().map(|l| l.input).collect();
@@ -206,12 +209,12 @@ impl AigFrontend {
         }
         if !aig.justice.is_empty() {
             assert!(
-                aig.bads.is_empty(),
-                "rIC3 does not support solving both safety and liveness properties simultaneously"
+                general || aig.bads.is_empty(),
+                "mixed safety and liveness properties require the general engine"
             );
             // An empty generalized Büchi set accepts every infinite run.
             // Keep a marker so the transition system remains a liveness model.
-            if aig.justice[0].is_empty() && aig.fairness.is_empty() {
+            if !general && aig.justice[0].is_empty() && aig.fairness.is_empty() {
                 aig.justice[0].push(Lit::TRUE);
             }
         } else if !aig.fairness.is_empty() {
@@ -235,7 +238,7 @@ impl AigFrontend {
             ts,
             ts_symbols,
             original_vars,
-            justice_size,
+            justice_sizes,
             fairness_size,
             original_inputs,
             original_latches,
@@ -243,11 +246,20 @@ impl AigFrontend {
     }
 
     pub fn is_safety(&self) -> bool {
-        if !self.ts.bad.is_empty() {
-            true
+        self.justice_sizes.is_empty()
+    }
+
+    /// The number of signals of each justice property, in order.
+    pub fn justice_sizes(&self) -> Vec<usize> {
+        self.justice_sizes.clone()
+    }
+
+    /// The number of fairness signals, which only liveness properties use.
+    pub fn fairness_size(&self) -> usize {
+        if self.is_safety() {
+            0
         } else {
-            assert!(!self.ts.justice.is_empty());
-            false
+            self.fairness_size
         }
     }
 }
@@ -258,7 +270,7 @@ impl Frontend for AigFrontend {
     }
 
     fn validate_bl_proof(&self) -> anyhow::Result<()> {
-        if self.justice_size == Some(0) && self.fairness_size == 0 {
+        if self.justice_sizes.contains(&0) && self.fairness_size == 0 {
             anyhow::bail!(
                 "cannot output a liveness proof for an empty justice group without fairness: \
                  Certifaiger has no ranking slots for this shape; replace the empty justice \
@@ -302,20 +314,32 @@ impl Frontend for AigFrontend {
                         );
                     }
                 }
-                let Some(live) = proof.liveness else {
-                    return Box::new(certifaiger);
+                let interventions = if let Some(live) = proof.liveness {
+                    assert!(!self.is_safety(), "liveness proof for safety model");
+                    // One ranking predicate per justice signal, group by group, then one per
+                    // fairness signal.
+                    let size: usize = self.justice_sizes.iter().sum();
+                    let components = certifaiger.justice.pop().unwrap();
+                    assert_eq!(components.len(), (size + self.fairness_size).max(1));
+                    let mut offset = 0;
+                    for &group in &self.justice_sizes {
+                        certifaiger
+                            .justice
+                            .push(components[offset..offset + group].to_vec());
+                        offset += group;
+                    }
+                    certifaiger.fairness = components[size..size + self.fairness_size].to_vec();
+                    live.interventions
+                        .into_iter()
+                        .map(|(s, t)| (witness_vars[&s], witness_vars[&t]))
+                        .collect()
+                } else {
+                    // Fairness does not restrict finite safety violations, but the checker
+                    // compares the signals one by one: TRUE is the negation of a false, so
+                    // vacuous, ranking predicate.
+                    certifaiger.fairness = vec![Lit::TRUE; self.fairness_size];
+                    Vec::new()
                 };
-                let size = self.justice_size.expect("liveness proof for safety model");
-                // One ranking predicate per justice signal, then one per fairness signal.
-                let components = certifaiger.justice.pop().unwrap();
-                assert_eq!(components.len(), (size + self.fairness_size).max(1));
-                certifaiger.justice.push(components[..size].to_vec());
-                certifaiger.fairness = components[size..size + self.fairness_size].to_vec();
-                let interventions = live
-                    .interventions
-                    .into_iter()
-                    .map(|(s, t)| (witness_vars[&s], witness_vars[&t]))
-                    .collect();
                 Box::new(LivenessWitness {
                     aig: certifaiger,
                     mapping,
@@ -326,12 +350,18 @@ impl Frontend for AigFrontend {
                 // Liveness engines add monitor state; project it away before replaying the
                 // trace in the frontend's system.
                 let mut bl_cex = bl_cex.filter(|l| leaf.contains(&l.var()));
-                bl_cex.exact_state(&self.ts, true);
+                // A lasso's property follows the bad properties: it violates that justice
+                // property, and no bad property needs to be reached.
+                let justice = bl_cex.prop.checked_sub(self.ts.bad.len());
                 let mut res = vec!["1".to_string()];
-                if self.is_safety() {
-                    res.push(format!("b{}", bl_cex.prop));
+                if let Some(justice) = justice {
+                    let mut replay = self.ts.clone();
+                    replay.bad.clear();
+                    bl_cex.exact_state(&replay, true);
+                    res.push(format!("j{justice}"));
                 } else {
-                    res.push("j0".to_string());
+                    bl_cex.exact_state(&self.ts, true);
+                    res.push(format!("b{}", bl_cex.prop));
                 }
                 // The trace is over the model's own latches and inputs, `x` where a value is
                 // left open (those outside the cone of influence).

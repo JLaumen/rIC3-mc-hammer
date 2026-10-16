@@ -48,12 +48,14 @@ pub fn frontend_from_model(model: &PathBuf) -> anyhow::Result<Box<dyn Frontend>>
             let aig = Aig::try_from_file(model)?;
             if aig.justice.len() > 1 {
                 bail!(
-                    "multiple justice properties are unsupported; split them into separate models"
+                    "multiple justice properties are unsupported by this engine; use the general \
+                     engine"
                 );
             }
             if !aig.justice.is_empty() && !aig.bads.is_empty() {
                 bail!(
-                    "mixed safety and liveness properties are unsupported; check them separately"
+                    "mixed safety and liveness properties are unsupported by this engine; use the \
+                     general engine"
                 );
             }
             Box::new(AigFrontend::new(aig))
