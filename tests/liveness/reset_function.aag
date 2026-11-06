@@ -1,0 +1,12 @@
+aag 4 1 2 0 1 0 0 1
+2
+4 4 2
+6 6 3
+1
+8
+8 4 6
+i0 choice
+l0 reset_to_choice
+l1 reset_to_not_choice
+c
+UNSAT: the latches keep complementary resets of the first input, so both never hold.

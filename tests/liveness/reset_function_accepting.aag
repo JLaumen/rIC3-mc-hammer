@@ -1,0 +1,9 @@
+aag 2 1 1 0 0 0 0 1
+2
+4 4 2
+1
+4
+i0 choice
+l0 reset_to_choice
+c
+SAT: the latch keeps the first input, which may be true forever.

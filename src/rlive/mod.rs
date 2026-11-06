@@ -44,6 +44,8 @@ pub struct Rlive {
     /// the information needed to compare the ranks of arbitrary state pairs.
     shoals: Vec<Lit>,
     rst: Restore,
+    /// The constraints that replace reset functions in `ts`; the certificate's invariant keeps them.
+    init_constraints: LitVec,
     started: Option<Instant>,
     proven: bool,
 }
@@ -214,6 +216,11 @@ impl Rlive {
         if cfg.preproc.preproc {
             ts.simplify(&mut rst);
         }
+        // Reachability queries replace the initial states, which would drop reset functions
+        // over inputs; as constraints on the initial step they stay in every query.
+        let constraints = ts.constraint.len();
+        ts.remove_gate_init(&mut rst);
+        let init_constraints = LitVec::from(&ts.constraint[constraints..]);
         let base_var = ts.new_var();
         let mut rts = ts.clone();
         rts.init.clear();
@@ -239,6 +246,7 @@ impl Rlive {
             cex: Vec::new(),
             shoals: Vec::new(),
             rst,
+            init_constraints,
             started: None,
             proven: false,
         }
@@ -275,6 +283,14 @@ impl Rlive {
         );
         let mut proof = self.proof_ts.clone();
         let mut restore = self.rst.bvmap.clone();
+        if let Some(iv) = self.rst.init_var() {
+            restore.insert(iv, proof.add_init_var());
+        }
+        let mut init_constraints = Vec::new();
+        for &c in &self.init_constraints {
+            proof.rel.migrate(&self.ts.rel, c.var(), &mut restore);
+            init_constraints.push(restore.lit_map(c).unwrap());
+        }
         let mut regions = Vec::new();
         for &s in &self.shoals {
             proof.rel.migrate(&self.ts.rel, s.var(), &mut restore);
@@ -282,6 +298,10 @@ impl Rlive {
         }
         let invariant = proof.rel.new_or(regions.iter().copied());
         proof.bad = LitVec::from(!invariant);
+        // The regions hold under the constraints that replace reset functions. As witness
+        // constraints they would have to follow from the model's for an unmapped init latch, so
+        // they are part of the invariant, which they keep: the init latch is false after reset.
+        proof.bad.extend(init_constraints.into_iter().map(|c| !c));
         let all_seen = proof.rel.new_and(self.monitors.iter().map(|v| v.lit()));
         if !self.monitors.is_empty() {
             proof.bad.push(all_seen);
@@ -349,7 +369,12 @@ impl Rlive {
     }
 
     pub fn cex(&mut self) -> BlCex {
-        BlCex::concat(self.cex.clone()).map_var(|v| self.rst.restore_var(v))
+        let iv = self.rst.init_var();
+        BlCex::concat(self.cex.clone()).filter_map(|l| {
+            (iv != Some(l.var()))
+                .then(|| self.rst.try_restore(l))
+                .flatten()
+        })
     }
 }
 
