@@ -124,6 +124,7 @@ proof_tests!(
     mapping_after_coi,
     empty_justice_fairness,
     true_justice_finite_chain,
+    reset_function,
 );
 
 fn assert_accepting_with_engine(name: &str, engine: &[&str]) {
@@ -173,6 +174,7 @@ fn accepting_runs_remain_sat() {
             "empty_justice_accepting",
             "mapping_accepting",
             "constrained_generalized_accepting",
+            "reset_function_accepting",
         ] {
             assert_accepting_with_engine(name, &[engine]);
         }

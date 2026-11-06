@@ -200,10 +200,14 @@ impl Aig {
                 (lit, next, reset)
             };
             let next = d.literal(next)?;
-            let init = match reset {
-                0 | 1 => Some(edge(reset)),
-                r if r == lit => None,
-                _ => return Err(d.error("latch reset must be 0, 1, or its own literal")),
+            // Besides 0, 1 and its own literal (uninitialized), a reset may be any literal, a
+            // reset function as in Certifaiger's AIGER extension.
+            let init = if reset == lit {
+                None
+            } else if reset ^ 1 == lit {
+                return Err(d.error("latch reset is its own negation"));
+            } else {
+                Some(d.literal(reset)?)
             };
             let input = define(&mut aig, lit, AigNode::LEAF)?;
             aig.latchs.push(AigLatch { input, next, init });
@@ -315,6 +319,9 @@ impl Aig {
     fn map_references(&mut self, map: &impl Fn(Lit) -> io::Result<Lit>) -> io::Result<()> {
         for l in &mut self.latchs {
             l.next = map(l.next)?;
+            if let Some(init) = &mut l.init {
+                *init = map(*init)?;
+            }
         }
         for e in self
             .outputs
@@ -396,7 +403,7 @@ impl Aig {
             result.latchs.push(AigLatch {
                 input,
                 next: l.next.map_var(|id| map[usize::from(id)]),
-                init: l.init,
+                init: l.init.map(|e| e.map_var(|id| map[usize::from(id)])),
             });
         }
         for &id in order {
@@ -499,10 +506,8 @@ impl Aig {
         }
         for l in &self.latchs {
             valid_edge(l.next)?;
-            if l.init
-                .is_some_and(|e| e.is_none() || !e.var().is_constant())
-            {
-                return Err(invalid("latch initialization must be constant or None"));
+            if let Some(init) = l.init {
+                valid_edge(init)?;
             }
         }
         for e in self
@@ -725,6 +730,18 @@ mod tests {
             &Aig::read_aiger(&a.encode_aiger(false).unwrap()).unwrap(),
         );
         assert!(a.to_string().starts_with("aag 6 2 2 2 2 1 1 2 1\n"));
+    }
+
+    #[test]
+    fn reset_functions_roundtrip() {
+        // Latch 4 resets to the input, latch 6 to the negated gate 8, defined later.
+        let a = Aig::read_aiger(b"aag 4 1 2 0 1 1\n2\n4 6 2\n6 4 9\n8\n8 2 4\n").unwrap();
+        assert_eq!(a.latchs[0].init, Some(edge(2)));
+        assert_eq!(a.latchs[1].init, Some(!Lit::from(Var::new(4))));
+        for ascii in [false, true] {
+            let bytes = a.encode_aiger(ascii).unwrap();
+            assert_graph_eq(&a, &Aig::read_aiger(&bytes).unwrap());
+        }
     }
 
     #[test]

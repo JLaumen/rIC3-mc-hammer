@@ -46,7 +46,8 @@ slots in Certifaiger's original-model format. Plain checking and SAT traces
 are supported; requested UNSAT proof output is rejected before writing. To
 certify such a model, replace each empty group by one constant-true component
 (AIGER literal `1`) and pass that same normalized model to both tools.
-As in the other frontends, model latch resets must be constants or self resets.
+Latch resets may be any literal (reset functions, as in Certifaiger's AIGER
+extension).
 For sparse ASCII models, first canonicalize with AIGER's `aigtoaig`, since
 Certifaiger requires consecutive input/latch numbering.
 

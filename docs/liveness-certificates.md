@@ -58,9 +58,10 @@ AIGER trace simulator for SAT counterexamples.
 
 The AIGER frontend supports one justice property with any number of components,
 plus global fairness constraints. Acceptance signals may depend on inputs.
-Constraints and nondeterministic latch initialization are preserved. An empty
-justice set has the usual vacuous acceptance semantics. Original output signals
-are ignored when an explicit justice property is present.
+Constraints, nondeterministic latch initialization, and reset functions (latches
+reset to any literal) are preserved. An empty justice set has the usual vacuous
+acceptance semantics. Original output signals are ignored when an explicit
+justice property is present.
 
 An empty justice group with no fairness signals has no ranking slots in the
 current Certifaiger format. Plain checking and SAT counterexample output remain

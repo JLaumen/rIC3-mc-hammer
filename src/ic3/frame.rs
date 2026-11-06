@@ -273,8 +273,12 @@ impl IC3 {
     }
 
     pub(super) fn add_inf_lemma(&mut self, lemma: LitVec) {
-        let restored = !lemma.filter_map(|l| self.rst.try_restore(l));
-        self.tracer.trace_lemma(&restored, None);
+        // A lemma over the init variable of removed reset functions has no original meaning;
+        // dropping that literal would trace a stronger lemma than the one proved.
+        let restored: Option<LitVec> = lemma.iter().map(|&l| self.rst.try_restore(!l)).collect();
+        if let Some(restored) = restored {
+            self.tracer.trace_lemma(&restored, None);
+        }
         let lemma = LitOrdVec::new(lemma);
         assert!(self.frame.trivial_contained(None, &lemma).is_none());
         let lastf = self.frame.frames.last_mut().unwrap();
