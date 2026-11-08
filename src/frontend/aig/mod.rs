@@ -16,57 +16,6 @@ use std::{
     process::Command,
 };
 
-impl From<&Transys> for Aig {
-    fn from(ts: &Transys) -> Self {
-        let mut aig = Aig::new();
-        let mut map = GHashMap::new();
-        map.insert(Var::CONST, Lit::from(Var::CONST));
-        for i in ts.input.iter() {
-            let t = aig.new_input();
-            map.insert(*i, Lit::from(t));
-        }
-        for &f in ts.latch.iter() {
-            let t = aig.new_leaf_node();
-            map.insert(f, Lit::from(t));
-        }
-        for (v, rel) in ts.rel.iter() {
-            if ts.rel.has_rel(v) && !v.is_constant() {
-                assert!(!map.contains_key(&v));
-                let mut r = Vec::new();
-                for rel in rel {
-                    let last = rel.last();
-                    assert!(last.var() == v);
-                    if last.polarity() {
-                        let mut rel = !rel;
-                        rel.pop();
-                        r.push(aig.trivial_new_ands_node(
-                            rel.iter().map(|l| map[&l.var()].not_if(!l.polarity())),
-                        ));
-                    }
-                }
-                let n = aig.trivial_new_ors_node(r);
-                map.insert(v, n);
-            }
-        }
-        let map_lit = |l: Lit| map[&l.var()].not_if(!l.polarity());
-        for l in ts.latch.iter() {
-            let next = map_lit(ts.next[l]);
-            let init = ts.init.get(l).map(|&l| map_lit(l));
-            aig.add_latch(map[l].var(), next, init);
-        }
-        for &b in ts.bad.iter() {
-            aig.bads.push(map_lit(b));
-        }
-        for c in ts.constraint() {
-            aig.constraints.push(map_lit(c));
-        }
-        if !ts.justice.is_empty() {
-            aig.justice = vec![ts.justice.iter().map(|&j| map_lit(j)).collect()];
-        }
-        aig
-    }
-}
-
 impl Transys {
     pub fn from_aig(aig: &Aig, compact: bool) -> Transys {
         let input: Vec<Var> = aig.inputs.clone();
@@ -141,13 +90,12 @@ impl Transys {
 }
 
 pub struct AigFrontend {
+    model: Aig,
     ts: Transys,
     ts_symbols: VarSymbols,
     original_vars: Vec<Var>,
     justice_sizes: Vec<usize>,
     fairness_size: usize,
-    original_inputs: Vec<Var>,
-    original_latches: Vec<Var>,
 }
 
 /// A Certifaiger witness with its `MAPPING` and `INTERVENTION` comments, written even when
@@ -190,8 +138,7 @@ impl AigFrontend {
     fn with_general(mut aig: Aig, general: bool) -> Self {
         let justice_sizes = aig.justice.iter().map(Vec::len).collect();
         let fairness_size = aig.fairness.len();
-        let original_inputs = aig.inputs.clone();
-        let original_latches = aig.latchs.iter().map(|l| l.input).collect();
+        let model = aig.clone();
         if !aig.outputs.is_empty() {
             if aig.bads.is_empty() && aig.justice.is_empty() {
                 aig.bads = std::mem::take(&mut aig.outputs);
@@ -235,14 +182,82 @@ impl AigFrontend {
             }
         }
         Self {
+            model,
             ts,
             ts_symbols,
             original_vars,
             justice_sizes,
             fairness_size,
-            original_inputs,
-            original_latches,
         }
+    }
+
+    /// The certificate's circuit: the model's inputs, latches, and gates as read, so that a
+    /// checker hashing gates merges this copy of the model logic with the model, then the
+    /// proof's own inputs, latches, and gates over them. Also returns the literal of each proof
+    /// variable: a variable of the frontend's system is the model node it was made from, which
+    /// computes the same function.
+    fn certificate_aig(&self, proof: &Transys) -> (Aig, GHashMap<Var, Lit>) {
+        let model = &self.model;
+        let own = |v: &&Var| **v > self.ts.max_var();
+        let mut aig = Aig::new();
+        let mut node: Gvec<Lit> = Gvec::from(vec![Lit::FALSE; model.num_nodes() as usize]);
+        let mut map = GHashMap::new();
+        for &i in &model.inputs {
+            node[*i] = aig.new_input().lit();
+        }
+        for &i in proof.input.iter().filter(own) {
+            map.insert(i, aig.new_input().lit());
+        }
+        for l in &model.latchs {
+            node[*l.input] = aig.new_leaf_node().lit();
+        }
+        for &l in proof.latch.iter().filter(own) {
+            map.insert(l, aig.new_leaf_node().lit());
+        }
+        let model_lit = |node: &Gvec<Lit>, l: Lit| node[*l.var()].not_if(!l.polarity());
+        for i in model.nodes_range() {
+            if model.nodes[i].is_and() {
+                let (a, b) = model.nodes[i].fanin();
+                node[i] = aig.trivial_new_and_node(model_lit(&node, a), model_lit(&node, b));
+            }
+        }
+        map.insert(Var::CONST, Lit::FALSE);
+        for (v, &original) in self.original_vars.iter().enumerate().skip(1) {
+            map.insert(Var::new(v), node[*original]);
+        }
+        for (v, rel) in proof.rel.iter() {
+            if v > self.ts.max_var() && proof.rel.has_rel(v) {
+                let mut r = Vec::new();
+                for rel in rel {
+                    let last = rel.last();
+                    assert!(last.var() == v);
+                    if last.polarity() {
+                        let mut rel = !rel;
+                        rel.pop();
+                        r.push(aig.trivial_new_ands_node(
+                            rel.iter().map(|l| map[&l.var()].not_if(!l.polarity())),
+                        ));
+                    }
+                }
+                let n = aig.trivial_new_ors_node(r);
+                assert!(map.insert(v, n).is_none());
+            }
+        }
+        let map_lit = |l: Lit| map[&l.var()].not_if(!l.polarity());
+        for l in &model.latchs {
+            let init = l.init.map(|i| model_lit(&node, i));
+            aig.add_latch(node[*l.input].var(), model_lit(&node, l.next), init);
+        }
+        for &l in proof.latch.iter().filter(own) {
+            let init = proof.init.get(&l).map(|&i| map_lit(i));
+            aig.add_latch(map[&l].var(), map_lit(proof.next[&l]), init);
+        }
+        aig.bads = proof.bad.iter().map(|&b| map_lit(b)).collect();
+        aig.constraints = proof.constraint().map(map_lit).collect();
+        if !proof.justice.is_empty() {
+            aig.justice = vec![proof.justice.iter().map(|&j| map_lit(j)).collect()];
+        }
+        (aig, map)
     }
 
     pub fn is_safety(&self) -> bool {
@@ -282,63 +297,45 @@ impl Frontend for AigFrontend {
     }
 
     fn bl_certificate(&mut self, cert: McBlCertificate) -> Box<dyn Display> {
-        let leaf: GHashSet<Var> = self.ts.input().chain(self.ts.latch()).collect();
         match cert {
             McBlCertificate::UNSAT(proof) => {
                 assert!(
                     self.is_safety() || proof.liveness.is_some(),
                     "the selected engine did not produce a liveness ranking certificate"
                 );
-                let mut certifaiger = Aig::from(&proof.proof);
-                certifaiger = certifaiger.reencode();
-                certifaiger.symbols.clear();
-                let mut mapping = Vec::new();
-                let mut witness_vars = GHashMap::new();
-                for (i, v) in proof.proof.input().enumerate() {
-                    witness_vars.insert(v, certifaiger.inputs[i]);
-                    if leaf.contains(&v) {
-                        let original = self.original_vars[usize::from(v)];
-                        mapping.push((certifaiger.inputs[i], original));
-                        certifaiger
-                            .set_symbol(certifaiger.inputs[i], &format!("= {}", *original * 2));
-                    }
+                let (mut certifaiger, witness_lits) = self.certificate_aig(&proof.proof);
+                let inputs = certifaiger.inputs.iter().zip(&self.model.inputs);
+                let latches = certifaiger.latchs.iter().zip(&self.model.latchs);
+                let mapping: Vec<_> = inputs
+                    .map(|(&w, &m)| (w, m))
+                    .chain(latches.map(|(w, m)| (w.input, m.input)))
+                    .collect();
+                for &(w, m) in &mapping {
+                    certifaiger.set_symbol(w, &format!("= {}", *m * 2));
                 }
-                for (i, v) in proof.proof.latch().enumerate() {
-                    witness_vars.insert(v, certifaiger.latchs[i].input);
-                    if leaf.contains(&v) {
-                        let original = self.original_vars[usize::from(v)];
-                        mapping.push((certifaiger.latchs[i].input, original));
-                        certifaiger.set_symbol(
-                            certifaiger.latchs[i].input,
-                            &format!("= {}", *original * 2),
-                        );
+                let interventions = match proof.liveness {
+                    Some(live) => {
+                        assert!(!self.is_safety(), "liveness proof for safety model");
+                        // One component per justice signal in group order, then the fairness ones.
+                        let mut components = certifaiger.justice.pop().unwrap().into_iter();
+                        let size: usize = self.justice_sizes.iter().sum();
+                        assert_eq!(components.len(), size + self.fairness_size);
+                        certifaiger.justice = (self.justice_sizes.iter())
+                            .map(|&n| components.by_ref().take(n).collect())
+                            .collect();
+                        certifaiger.fairness = components.collect();
+                        live.interventions
+                            .into_iter()
+                            .map(|(s, t)| (witness_lits[&s].var(), witness_lits[&t].var()))
+                            .collect()
                     }
-                }
-                let interventions = if let Some(live) = proof.liveness {
-                    assert!(!self.is_safety(), "liveness proof for safety model");
-                    // One ranking predicate per justice signal, group by group, then one per
-                    // fairness signal.
-                    let size: usize = self.justice_sizes.iter().sum();
-                    let components = certifaiger.justice.pop().unwrap();
-                    assert_eq!(components.len(), (size + self.fairness_size).max(1));
-                    let mut offset = 0;
-                    for &group in &self.justice_sizes {
-                        certifaiger
-                            .justice
-                            .push(components[offset..offset + group].to_vec());
-                        offset += group;
+                    None => {
+                        // Fairness does not restrict finite safety violations, but the checker
+                        // still compares each fairness signal: TRUE is a false, hence vacuous,
+                        // component predicate.
+                        certifaiger.fairness = vec![Lit::TRUE; self.fairness_size];
+                        Vec::new()
                     }
-                    certifaiger.fairness = components[size..size + self.fairness_size].to_vec();
-                    live.interventions
-                        .into_iter()
-                        .map(|(s, t)| (witness_vars[&s], witness_vars[&t]))
-                        .collect()
-                } else {
-                    // Fairness does not restrict finite safety violations, but the checker
-                    // compares the signals one by one: TRUE is the negation of a false, so
-                    // vacuous, ranking predicate.
-                    certifaiger.fairness = vec![Lit::TRUE; self.fairness_size];
-                    Vec::new()
                 };
                 Box::new(LivenessWitness {
                     aig: certifaiger,
@@ -347,6 +344,7 @@ impl Frontend for AigFrontend {
                 })
             }
             McBlCertificate::SAT(bl_cex) => {
+                let leaf: GHashSet<Var> = self.ts.input().chain(self.ts.latch()).collect();
                 // Liveness engines add monitor state; project it away before replaying the
                 // trace in the frontend's system.
                 let mut bl_cex = bl_cex.filter(|l| leaf.contains(&l.var()));
@@ -378,9 +376,10 @@ impl Frontend for AigFrontend {
                         })
                         .collect()
                 };
-                res.push(original_line(&bl_cex.state[0], &self.original_latches));
+                let latches: Vec<_> = self.model.latchs.iter().map(|l| l.input).collect();
+                res.push(original_line(&bl_cex.state[0], &latches));
                 for input in &bl_cex.input {
-                    res.push(original_line(input, &self.original_inputs));
+                    res.push(original_line(input, &self.model.inputs));
                 }
                 res.push(".\n".to_string());
                 Box::new(res.join("\n"))
