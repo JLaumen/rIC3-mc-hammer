@@ -103,8 +103,9 @@ along a transition, and decreases strictly at acceptance. The witness's justice
 signal encodes strict decrease between arbitrary states. Fresh input
 placeholders represent the second state. `INTERVENTION` comments tell
 Certifaiger how to substitute those placeholders, including when the real
-next-state functions are constant or shared. `MAPPING` comments identify the
-original model inputs and latches after frontend simplification.
+next-state functions are constant or shared. The witness starts with the
+model's own inputs, latches, and gates as read, and `MAPPING` comments map
+every model input and latch to its copy.
 
 For generalized justice/fairness, deterministic monitor bits record which
 components have occurred in the current round. Completing a round clears the
