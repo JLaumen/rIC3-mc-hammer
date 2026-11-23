@@ -187,6 +187,7 @@ fn liveness_portfolio_preserves_certificates_and_traces() {
         &["portfolio"][..],
         &["portfolio", "--config", "live_l2s"][..],
         &["portfolio", "--config", "live_rlive"][..],
+        &["portfolio", "--config", "live_general"][..],
     ] {
         for name in [
             "generalized_fairness",
@@ -372,7 +373,7 @@ fn unsupported_liveness_modes_fail_without_a_certificate() {
         (
             "constant_false",
             "ic3",
-            "liveness properties require the rlive or l2s engine",
+            "liveness properties require the rlive, l2s, or general engine",
         ),
         (
             "multiple_justice_properties",

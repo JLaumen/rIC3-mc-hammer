@@ -252,6 +252,58 @@ fn binary_aiger_mixed_model_produces_a_checkable_certificate() {
     assert_proof(&binary, &certificate);
 }
 
+/// The justice signal holds once, one step after a 24-bit counter first
+/// reaches its maximum: budget 1 proves at once, while budget 0's spurious
+/// counterexample lies 2^24 steps deep.
+fn late_single_acceptance() -> String {
+    const BITS: usize = 24;
+    let counter: Vec<usize> = (1..=BITS).map(|v| 2 * v).collect();
+    let (seen, maximum) = (2 * BITS + 2, 2 * BITS + 4);
+    let mut ands = String::new();
+    let mut gates = 0;
+    let mut and = |a: usize, b: usize| {
+        gates += 1;
+        let lit = maximum + 2 * gates;
+        ands += &format!("{lit} {a} {b}\n");
+        lit
+    };
+    let mut latches = format!("{} {}\n", counter[0], counter[0] ^ 1);
+    let mut carry = counter[0];
+    for &bit in &counter[1..] {
+        let both = and(bit, carry);
+        let neither = and(bit ^ 1, carry ^ 1);
+        latches += &format!("{bit} {}\n", and(both ^ 1, neither ^ 1));
+        carry = both;
+    }
+    let seen_next = and(seen ^ 1, maximum ^ 1) ^ 1;
+    let justice = and(maximum, seen ^ 1);
+    latches += &format!("{seen} {seen_next}\n{maximum} {carry}\n");
+    format!(
+        "aag {} 0 {} 0 {gates} 0 0 1\n{latches}1\n{justice}\n{ands}",
+        maximum / 2 + gates,
+        BITS + 2
+    )
+}
+
+#[test]
+fn larger_budget_proves_while_a_smaller_one_runs() {
+    let directory = tempfile::tempdir().unwrap();
+    let model = write_model(directory.path(), &late_single_acceptance());
+    let options = ["--workers", "1", "--time-limit", "2"];
+    let output = run_engine(&model, None, "general", true, &options);
+    assert_status(&output, "UNKNOWN");
+    let certificate = directory.path().join("proof.aag");
+    let output = run_engine(
+        &model,
+        Some(&certificate),
+        "general",
+        true,
+        &["--workers", "2"],
+    );
+    assert_status(&output, "UNSAT");
+    assert_proof(&model, &certificate);
+}
+
 #[test]
 fn zero_budget_returns_unknown_without_overwriting_a_certificate() {
     let directory = tempfile::tempdir().unwrap();

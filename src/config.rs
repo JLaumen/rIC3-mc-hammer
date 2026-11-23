@@ -106,7 +106,7 @@ pub enum EngineConfig {
 impl EngineConfig {
     /// Whether this engine checks justice properties.
     pub fn is_liveness(&self) -> bool {
-        self.is_rlive() || self.is_l2s()
+        self.is_rlive() || self.is_l2s() || self.is_general()
     }
 }
 
