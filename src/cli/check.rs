@@ -227,7 +227,7 @@ fn engine(
     let (mut ts, symbols) = frontend.ts();
     info!("origin ts has {}", ts.statistic());
     if !ts.justice.is_empty() && !cfg.is_liveness() && !cfg.is_portfolio() {
-        bail!("liveness properties require the rlive or l2s engine, or the portfolio");
+        bail!("liveness properties require the rlive, l2s, or general engine, or the portfolio");
     }
     if ts.justice.is_empty() && cfg.is_liveness() {
         bail!("the {} engine requires a justice property", cfg.as_ref());

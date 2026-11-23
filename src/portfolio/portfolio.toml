@@ -3,6 +3,7 @@
 [live_default]
 rlive = "rlive"
 l2s = "l2s"
+general = "general"
 
 # Select a single worker while retaining portfolio preprocessing and IPC.
 [live_l2s]
@@ -10,6 +11,9 @@ l2s = "l2s"
 
 [live_rlive]
 rlive = "rlive"
+
+[live_general]
+general = "general"
 
 [bl_default]
 ic3 = "ic3"

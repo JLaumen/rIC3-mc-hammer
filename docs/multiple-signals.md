@@ -13,8 +13,9 @@ python3 scripts/check-liveness-certificate.py model.aig witness.aag \
 
 This is an opt-in IC3 acceptance-budget engine. The existing `rlive`, `l2s`,
 and portfolio paths still handle their existing single-justice-group inputs.
-`general` takes the original AIGER property layout directly and is not a
-portfolio worker. It checks every property; `--prop` is rejected.
+`general` takes the original AIGER property layout directly; as a worker of the
+liveness portfolio it checks a single justice group. It checks every property;
+`--prop` is rejected.
 
 ## Results and limits
 
@@ -32,10 +33,19 @@ separate certificate files or normalized model are required.
 
 Budgets start at zero, then grow through 1, 2, 4, and so on. `--max-budget N`
 caps growth (including a final query at N when it is not a power of two).
-`--time-limit` applies across budget queries and proof construction, and
-`--start`, `--end`, and `--step` configure the internal IC3 queries.
-An inconclusive query or exhausted limit produces
-`UNKNOWN` without writing a certificate. As with other engines, a certificate
+`--workers N` checks N budgets at once, each in its own IC3 thread (default: 4,
+at most one per core, cores taken as half the available threads); a worker
+whose budget ends spurious takes the next budget not started, and the first
+decision stops the others. With several justice groups and no fairness, one
+worker checks the budgets of all groups together while `--group-workers N`
+(default: one per core, less one) check each group alone, smallest budget
+first; a group's proof stops its other budgets. The answer is the first proof
+of all groups together, the per-group proofs merged into one certificate once
+every group is proved, or the first real counterexample. `--time-limit`
+applies across budget queries and proof construction, and `--start`, `--end`,
+and `--step` configure the internal IC3 queries. An inconclusive query ends its
+worker. When no worker decides, or the limit is exhausted, the result is
+`UNKNOWN` and no certificate is written. As with other engines, a certificate
 path left by a previous invocation is not evidence for a new UNKNOWN result.
 Large acceptance bounds can require substantial memory because the budget
 encoding is unary.
@@ -61,7 +71,7 @@ time. Completing a round consumes one unit of a finite unary budget. IC3 checks
 the disjunction of all original bad signals, invalid phase states, and a round
 completed after the budget is exhausted. A budget counterexample is reported
 as SAT only after finding an original safety violation or an actual accepting
-loop; otherwise the budget increases.
+loop; otherwise its worker moves on to the next budget.
 
 For an UNSAT query, the restored IC3 safety proof supplies the invariant. Rank
 bits concatenate every monitor's remaining lives and phases, in that order.

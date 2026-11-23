@@ -36,14 +36,20 @@ use crate::{
         Transys, TransysIf,
         certify::{BlLivenessProof, BlProof},
     },
+    utils::EngineCtrl,
 };
 use clap::Args;
 use derive_more::{Deref, DerefMut};
-use giputils::hash::GHashMap;
+use giputils::{TerminateCtrl, hash::GHashMap};
 use log::info;
 use logicrs::{Lit, LitVec, Var, VarSymbols, satif::Satif};
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
+use std::{
+    ops::Range,
+    sync::{Arc, Mutex},
+    thread,
+    time::Instant,
+};
 
 #[derive(Args, Clone, Debug, Default, Serialize, Deserialize, Deref, DerefMut)]
 pub struct GeneralConfig {
@@ -56,6 +62,41 @@ pub struct GeneralConfig {
     /// Maximum acceptance budget; an inconclusive final budget returns UNKNOWN.
     #[arg(long)]
     pub max_budget: Option<usize>,
+    /// Budgets checked at once, each by its own IC3 thread [default: 4, at
+    /// most one per core; budgets beyond the fourth rarely decide].
+    #[arg(long)]
+    pub workers: Option<usize>,
+    /// Workers on single justice groups, beside one on all of them, when there
+    /// are several groups and no fairness [default: one per core, less that
+    /// one].
+    #[arg(long)]
+    pub group_workers: Option<usize>,
+}
+
+/// Terminated by itself or with its parent: the check's control is the parent of one that a
+/// decision terminates, which is the parent of one per unit, terminated by the unit's proof.
+struct ChainCtrl {
+    parent: Arc<dyn TerminateCtrl>,
+    own: EngineCtrl,
+}
+
+impl ChainCtrl {
+    fn new(parent: Arc<dyn TerminateCtrl>) -> Arc<Self> {
+        Arc::new(Self {
+            parent,
+            own: EngineCtrl::new(),
+        })
+    }
+}
+
+impl TerminateCtrl for ChainCtrl {
+    fn terminate(&self) {
+        self.own.terminate();
+    }
+
+    fn is_terminated(&self) -> bool {
+        self.own.is_terminated() || self.parent.is_terminated()
+    }
 }
 
 struct Monitor {
@@ -68,6 +109,13 @@ struct Reduction {
     ts: Transys,
     monitors: Vec<Monitor>,
     rank: Vec<Var>,
+}
+
+/// Per unit (a set of justice groups proved together): the next budget not
+/// started, and the proof once one budget has proved it.
+struct Schedule {
+    next: Vec<Option<usize>>,
+    proofs: Vec<Option<BlProof>>,
 }
 
 enum Decision {
@@ -84,6 +132,8 @@ pub struct General {
     ts: Transys,
     justice_sizes: Vec<usize>,
     fairness_size: usize,
+    /// Terminated once a worker decides.
+    decided: Arc<ChainCtrl>,
     started: Option<Instant>,
 }
 
@@ -104,8 +154,10 @@ impl General {
             cfg.prop.is_empty(),
             "general checks all properties together"
         );
+        let base = EngineBase::new(1, cfg.base.clone());
         Self {
-            base: EngineBase::new(1, cfg.base.clone()),
+            decided: ChainCtrl::new(base.ctrl.clone()),
+            base,
             cfg,
             ts,
             justice_sizes,
@@ -115,21 +167,32 @@ impl General {
     }
 
     fn interrupted(&self) -> bool {
-        self.ctrl.is_terminated() || self.started.is_some_and(|s| self.cfg.time_limit_hit(s))
+        self.decided.is_terminated() || self.started.is_some_and(|s| self.cfg.time_limit_hit(s))
     }
 
-    fn reduce(&self, budget: usize) -> Reduction {
+    /// The sets of justice groups proved together: all of them, and without
+    /// fairness also each group alone, whose rank is then its own.
+    fn units(&self) -> Vec<Vec<usize>> {
+        let groups = 0..self.justice_sizes.len();
+        let mut units = vec![groups.clone().collect()];
+        if self.fairness_size == 0 && groups.len() > 1 {
+            units.extend(groups.map(|j| vec![j]));
+        }
+        units
+    }
+
+    fn reduce(&self, unit: &[usize], budget: usize) -> Reduction {
         let mut ts = self.ts.clone();
         ts.justice.clear();
         let fairness_start = self.justice_sizes.iter().sum::<usize>();
         let fairness = &self.ts.justice[fairness_start..];
         let mut monitors = Vec::new();
         let mut rank = Vec::new();
-        let mut offset = 0;
-        for &size in &self.justice_sizes {
+        for &j in unit {
+            let offset = self.justice_sizes[..j].iter().sum::<usize>();
+            let size = self.justice_sizes[j];
             let mut signals = fairness.to_vec();
             signals.extend_from_slice(&self.ts.justice[offset..offset + size]);
-            offset += size;
             let lives: Vec<_> = (0..budget).map(|_| ts.new_var()).collect();
             let phases: Vec<_> = if signals.len() > 1 {
                 signals.iter().map(|_| ts.new_var()).collect()
@@ -186,7 +249,7 @@ impl General {
     }
 
     fn rank_certificate(&self, mut proof: BlProof, reduction: &Reduction) -> BlProof {
-        if self.justice_sizes.is_empty() {
+        if reduction.monitors.is_empty() {
             return proof;
         }
         // Explicit target inputs avoid aliasing shared or constant next functions.
@@ -224,6 +287,30 @@ impl General {
         }
         proof.liveness = Some(live);
         proof
+    }
+
+    /// One certificate from the units' proofs, in group order: the model is
+    /// shared, the rest of each proof is added beside the first.
+    fn merge(&self, proofs: Vec<BlProof>) -> BlProof {
+        let mut proofs = proofs.into_iter();
+        let mut merged = proofs.next().unwrap();
+        for BlProof {
+            mut proof,
+            liveness,
+            ..
+        } in proofs
+        {
+            let justice = std::mem::take(&mut proof.justice);
+            let vmap = merged
+                .proof
+                .merge(&proof, |v| (v <= self.ts.max_var()).then_some(v));
+            let map = |l: Lit| l.map_var(|v| vmap[&v]);
+            merged.proof.justice.extend(justice.into_iter().map(map));
+            let interventions = &mut merged.liveness.as_mut().unwrap().interventions;
+            let added = liveness.unwrap().interventions;
+            interventions.extend(added.iter().map(|(c, n)| (vmap[c], vmap[n])));
+        }
+        merged
     }
 
     /// Find an original safety violation or a concrete accepting lasso. The
@@ -303,14 +390,45 @@ impl General {
         None
     }
 
-    fn check_inner(&mut self) -> Option<Decision> {
-        let mut budget = 0;
+    /// The budget after `budget` in the schedule 0, 1, 2, 4, …, `max_budget`.
+    fn next_budget(&self, budget: usize) -> Option<usize> {
+        if self.cfg.max_budget.is_some_and(|max| budget >= max) {
+            return None;
+        }
+        let next = if budget == 0 {
+            1
+        } else {
+            budget.checked_mul(2)?
+        };
+        Some(self.cfg.max_budget.map_or(next, |max| next.min(max)))
+    }
+
+    /// Check the budgets of the pool's units not yet proved, smallest budget
+    /// first, until the first unit or every single group is proved or a real
+    /// counterexample is found; that decision stops every worker, a unit's
+    /// proof the other budgets of the unit.
+    fn worker(
+        &self,
+        schedule: &Mutex<Schedule>,
+        proved: &[Arc<ChainCtrl>],
+        pool: Range<usize>,
+    ) -> Option<Decision> {
+        let units = self.units();
         loop {
+            let (unit, budget) = {
+                let mut s = schedule.lock().unwrap();
+                let (budget, unit) = pool
+                    .clone()
+                    .filter_map(|u| s.next[u].map(|b| (b, u)))
+                    .min()?;
+                s.next[unit] = self.next_budget(budget);
+                (unit, budget)
+            };
             if self.interrupted() {
                 return None;
             }
-            info!("generalized acceptance budget {budget}");
-            let reduction = self.reduce(budget);
+            info!("generalized acceptance unit {unit} budget {budget}");
+            let reduction = self.reduce(&units[unit], budget);
             if self.interrupted() {
                 return None;
             }
@@ -322,39 +440,77 @@ impl General {
                 cfg.time_limit = Some(limit.saturating_sub(start.elapsed().as_secs()));
             }
             let mut ic3 = IC3::new(cfg, reduction.ts.clone(), VarSymbols::new());
-            ic3.set_ctrl(self.ctrl.clone());
+            ic3.set_ctrl(proved[unit].clone());
             let result = ic3.check()[0];
             if self.interrupted() {
                 return None;
             }
-            match result {
+            let decision = match result {
                 McResult::UNSAT => {
                     let proof = self.rank_certificate(ic3.proof(), &reduction);
-                    if self.interrupted() {
-                        return None;
+                    let mut s = schedule.lock().unwrap();
+                    if s.proofs[unit].is_some() {
+                        continue;
                     }
-                    return Some(Decision::Proof(proof));
+                    s.proofs[unit] = Some(proof);
+                    s.next[unit] = None;
+                    proved[unit].terminate();
+                    if unit == 0 {
+                        Decision::Proof(s.proofs[0].take().unwrap())
+                    } else if s.proofs[1..].iter().all(Option::is_some) {
+                        let proofs = s.proofs[1..].iter_mut().map(|p| p.take().unwrap());
+                        Decision::Proof(self.merge(proofs.collect()))
+                    } else {
+                        continue;
+                    }
                 }
                 McResult::SAT(_) => {
                     let mut candidate = ic3.cex();
                     candidate.exact_state(&reduction.ts, true);
-                    if let Some(trace) = self.original_counterexample(&candidate) {
-                        return Some(Decision::Cex(trace));
-                    }
+                    let Some(trace) = self.original_counterexample(&candidate) else {
+                        continue;
+                    };
+                    Decision::Cex(trace)
                 }
+                // Another budget proved the unit.
+                McResult::Unknown(_) if proved[unit].is_terminated() => continue,
                 McResult::Unknown(_) => return None,
-            }
-            if self.interrupted() || self.cfg.max_budget.is_some_and(|max| budget >= max) {
+            };
+            if self.interrupted() {
                 return None;
             }
-            let next = if budget == 0 {
-                Some(1)
-            } else {
-                budget.checked_mul(2)
-            };
-            let next = next?;
-            budget = self.cfg.max_budget.map_or(next, |max| next.min(max));
+            self.decided.terminate();
+            return Some(decision);
         }
+    }
+
+    fn check_inner(&self) -> Option<Decision> {
+        let units = self.units().len();
+        let schedule = Mutex::new(Schedule {
+            next: vec![Some(0); units],
+            proofs: vec![None; units],
+        });
+        let proved: Vec<_> = (0..units)
+            .map(|_| ChainCtrl::new(self.decided.clone()))
+            .collect();
+        thread::scope(|scope| {
+            // Cores, taken as half the available threads: SMT siblings slowed
+            // the workers down.
+            let threads = thread::available_parallelism().map_or(1, |n| n.get());
+            let cores = (threads / 2).max(1);
+            let pools = if units > 1 {
+                let n = self.cfg.group_workers.unwrap_or(cores - 1);
+                vec![(0..1, 1), (1..units, n.max(1))]
+            } else {
+                vec![(0..1, self.cfg.workers.unwrap_or(cores.min(4)).max(1))]
+            };
+            let workers: Vec<_> = pools
+                .into_iter()
+                .flat_map(|(pool, n)| vec![pool; n])
+                .map(|pool| scope.spawn(|| self.worker(&schedule, &proved, pool)))
+                .collect();
+            workers.into_iter().find_map(|w| w.join().unwrap())
+        })
     }
 }
 

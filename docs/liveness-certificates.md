@@ -10,12 +10,12 @@ target/release/ric3 check model.aig --ui false --cert witness.aag portfolio
 
 `rlive` uses ordered regions; `l2s` uses a saved-state liveness-to-safety
 reduction checked by IC3. `liveness-to-safety` is an alias for `l2s`. For a
-justice model, `portfolio` selects `live_default`, running `rlive` and `l2s` and
-returning the first completed result with its certificate. Use `portfolio
---config live_rlive` or `live_l2s` to run one worker through the portfolio's
-preprocessing and certificate path. Safety models keep the safety portfolio.
-The `general` engine uses IC3 acceptance budgets for multiple signals; see
-[multiple signals](multiple-signals.md).
+justice model, `portfolio` selects `live_default`, running `rlive`, `l2s`, and
+`general` and returning the first completed result with its certificate. Use
+`portfolio --config live_rlive`, `live_l2s`, or `live_general` to run one
+worker through the portfolio's preprocessing and certificate path. Safety
+models keep the safety portfolio. The `general` engine uses IC3 acceptance
+budgets for multiple signals; see [multiple signals](multiple-signals.md).
 
 `UNSAT` means no fair accepting infinite execution
 exists. Its certificate is an ASCII AIGER witness circuit. `SAT` produces an

@@ -199,7 +199,7 @@ pub fn create_bl_engine(
 ) -> Box<dyn Engine> {
     assert!(
         ts.justice.is_empty() || cfg.is_liveness(),
-        "liveness properties require the rlive or l2s engine"
+        "liveness properties require the rlive, l2s, or general engine"
     );
     match cfg {
         EngineConfig::IC3(cfg) => Box::new(ic3::IC3::new(cfg, ts, sym)),
@@ -207,6 +207,11 @@ pub fn create_bl_engine(
         EngineConfig::BMC(cfg) => Box::new(bmc::BMC::new(cfg, ts)),
         EngineConfig::Rlive(cfg) => Box::new(rlive::Rlive::new(cfg, ts)),
         EngineConfig::L2S(cfg) => Box::new(l2s::L2S::new(cfg, ts)),
+        // One justice property: its signals and the fairness signals form one group.
+        EngineConfig::General(cfg) => {
+            let signals = ts.justice.len();
+            Box::new(general::General::new(cfg, ts, vec![signals], 0))
+        }
         _ => unreachable!(),
     }
 }
