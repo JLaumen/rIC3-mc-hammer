@@ -337,6 +337,12 @@ impl Frontend for AigFrontend {
                         Vec::new()
                     }
                 };
+                // Also in the symbol table: Caketaiger reads only that, not the comment.
+                for &(s, t) in &interventions {
+                    let mapped = certifaiger.symbols.get(&s).cloned().unwrap_or_default();
+                    let symbol = format!("{mapped} < {}", *t * 2);
+                    certifaiger.set_symbol(s, symbol.trim_start());
+                }
                 Box::new(LivenessWitness {
                     aig: certifaiger,
                     mapping,

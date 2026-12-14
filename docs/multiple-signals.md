@@ -28,8 +28,9 @@ the original violated property as `bN` or `jN` and projects away monitor state.
 `UNSAT` means all safety and liveness properties hold. The proof is one ASCII
 AIGER witness circuit with the original justice group sizes and fairness
 positions, an inductive safety invariant, and explicit `MAPPING` and
-`INTERVENTION` comments. Run the checker against the original model. No
-separate certificate files or normalized model are required.
+`INTERVENTION` comments, repeated in the symbol table. Run the checker against
+the original model. No separate certificate files or normalized model are
+required.
 
 Budgets start at zero, then grow through 1, 2, 4, and so on. `--max-budget N`
 caps growth (including a final query at N when it is not a power of two).

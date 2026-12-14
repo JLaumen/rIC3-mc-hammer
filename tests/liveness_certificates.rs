@@ -52,6 +52,29 @@ fn run_engine(name: &str, engine: &[&str], preproc: bool, certificate: Option<&P
     output
 }
 
+/// The `INTERVENTION` pairs of an ASCII witness and those its symbol table repeats
+/// (`… < target`, read by Caketaiger), sorted.
+fn interventions(path: &Path) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+    let text = std::fs::read_to_string(path).unwrap();
+    let lit = |s: &str| s.parse::<usize>().unwrap();
+    let inputs = lit(text.split_whitespace().nth(2).unwrap());
+    let (_, after) = text.split_once("\nINTERVENTION ").unwrap();
+    let pair = |l: &str| l.split_once(' ').map(|(c, t)| (lit(c), lit(t))).unwrap();
+    let mut comment: Vec<_> = after.lines().skip(1).map(pair).collect();
+    let mut symbols: Vec<_> = (text.lines())
+        .take_while(|l| *l != "c")
+        .filter_map(|l| {
+            let (name, target) = l.split_once(" < ")?;
+            let (kind, index) = name.split_once(' ').map_or(name, |(n, _)| n).split_at(1);
+            let offset = if kind == "l" { inputs } else { 0 };
+            Some((2 * (offset + lit(index) + 1), lit(target)))
+        })
+        .collect();
+    comment.sort();
+    symbols.sort();
+    (comment, symbols)
+}
+
 fn assert_proved(name: &str) {
     for engine in ["rlive", "l2s"] {
         assert_proved_with_engine(name, &[engine]);
@@ -88,6 +111,11 @@ fn assert_proved_with_engine(name: &str, engine: &[&str]) {
         );
         // A proof must carry its invariant as a safety property, alongside rank.
         assert!(!proof.bads.is_empty(), "{name}: missing invariant");
+        let (comment, symbols) = interventions(&path);
+        assert_eq!(
+            comment, symbols,
+            "{name}: symbol table must repeat the interventions"
+        );
         if let Some(checker) = external_checker() {
             let checked = check_certificate(&checker, &fixture(name), &path);
             assert!(
