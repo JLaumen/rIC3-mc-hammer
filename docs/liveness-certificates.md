@@ -105,7 +105,8 @@ placeholders represent the second state. `INTERVENTION` comments tell
 Certifaiger how to substitute those placeholders, including when the real
 next-state functions are constant or shared. The witness starts with the
 model's own inputs, latches, and gates as read, and `MAPPING` comments map
-every model input and latch to its copy.
+every model input and latch to its copy. The symbol table repeats both
+(`= model` and `< target`), for checkers that read only the symbols.
 
 For generalized justice/fairness, deterministic monitor bits record which
 components have occurred in the current round. Completing a round clears the
