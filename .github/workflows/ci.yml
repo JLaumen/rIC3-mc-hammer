@@ -8,25 +8,33 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # The witness format is Certifaiger 10.3.1's.
+  CERTIFAIGER_COMMIT: 29d6d3fe4cbac4b9fb6535326c8caf01ff2bd1a4
 
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    env:
+      CERTIFAIGER: ${{ github.workspace }}/scripts/check-liveness-certificate.py
+      CERTIFAIGER_BIN: ${{ github.workspace }}/../certifaiger/bin
     steps:
-      - uses: actions/checkout@v4
-      - uses: jwlawson/actions-setup-cmake@v2.0.2
-      - uses: actions-rs/toolchain@v1
+      - uses: actions/checkout@v7
         with:
-          toolchain: stable
-          override: true
-          components: rustfmt, clippy
-      - name: Pull submodules
-        run: git submodule update --init --recursive
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
       - name: Format check
         run: cargo fmt --all --check
-      - name: Build
-        run: cargo build --workspace
-      - name: Pull certificate checker
-        run: docker pull ghcr.io/gipsyh/certifaiger:latest
-      - name: Run test
-        run: cargo test --workspace
+      - name: Build Certifaiger
+        run: |
+          git clone https://github.com/Froleyks/certifaiger ../certifaiger
+          git -C ../certifaiger checkout "$CERTIFAIGER_COMMIT"
+          make -C ../certifaiger
+      - name: Test
+        run: cargo test --release --workspace --locked
+      - name: Fuzz the liveness engines
+        run: |
+          for engine in rlive l2s general portfolio; do
+            python3 tests/fuzz_liveness.py --ric3 target/release/ric3 --engine "$engine" --cases 50
+          done

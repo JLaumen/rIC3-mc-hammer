@@ -11,11 +11,12 @@ python3 scripts/check-liveness-certificate.py model.aig witness.aag \
   --bin-dir /path/to/certifaiger/bin
 ```
 
-This is an opt-in IC3 acceptance-budget engine. The existing `rlive`, `l2s`,
-and portfolio paths still handle their existing single-justice-group inputs.
-`general` takes the original AIGER property layout directly; as a worker of the
-liveness portfolio it checks a single justice group. It checks every property;
-`--prop` is rejected.
+`general` is an IC3 acceptance-budget engine. `rlive`, `l2s`, and the liveness
+portfolio check a model with one justice property and no bad properties;
+`general` also checks several justice properties and mixes of bad and justice
+properties, in the original AIGER property layout. As a worker of the liveness
+portfolio it checks a single justice group. It checks every property; `--prop`
+is rejected.
 
 ## Results and limits
 
@@ -116,13 +117,3 @@ commands, proof/trace files, and checker logs remain in the chosen output
 directory (default `target/liveness-fuzz`). The regression tests also require
 rejection of damaged component predicates and invariants when `CERTIFAIGER`
 is set.
-
-Validation on 2026-10-16 used Certifaiger
-`29d6d3fe4cbac4b9fb6535326c8caf01ff2bd1a4`. All 59 Rust tests passed with the
-external checker enabled. The explicit-state campaign covered 300 seeds
-(`260013` through `260312`) in both preprocessing modes: 206 accepted proof
-circuits and 394 validated SAT traces. An additional 100 models from upstream
-`aigfuzz` (`301000` through `301099`, alternating `-a -2 -s` and
-`-a -2 -s -L`) passed in both modes: 62 accepted proofs and 138 valid traces,
-with no UNKNOWN results or timeouts. Release-build proof and trace smoke
-checks also passed.

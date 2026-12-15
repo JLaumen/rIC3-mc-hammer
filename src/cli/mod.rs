@@ -4,7 +4,7 @@ use crate::cli::check::CheckConfig;
 use clap::{Parser, Subcommand};
 use rIC3::config::EngineConfig;
 
-/// rIC3 Hardware Formal Verification Tool
+/// rIC3-mc-hammer: certifying model checking of safety and liveness properties of AIGER circuits
 #[derive(Parser, Debug, Clone)]
 #[command(
     version,

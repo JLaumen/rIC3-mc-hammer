@@ -100,11 +100,11 @@ closing the cycle immediately after an accepting event. Conversely, a safety
 violation closes an accepting cycle in the normalized system. The monitor and
 active-latch arguments above transfer that cycle back to the original model.
 
-The existing `Transys::l2s()` reduction has different auxiliary state: it guesses
-an initially unconstrained frozen target, remembers encountering it, and
-accumulates acceptance observations. Its safety property can be useful for
-checking, but its invariant cannot be plugged into the substitutions below.
-Those substitutions specifically use the overwriteable snapshot reduction.
+Upstream rIC3's liveness-to-safety reduction (`Transys::l2s()`, not part of this
+release) has different auxiliary state: it guesses an initially unconstrained
+frozen target, remembers encountering it, and accumulates acceptance
+observations. Its invariant cannot be plugged into the substitutions below,
+which specifically use the overwriteable snapshot reduction.
 
 ## IC3 invariant and substitutions
 

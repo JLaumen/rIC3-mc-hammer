@@ -24,10 +24,12 @@ and `.aag` model formats are both accepted.
 
 ## Checking a proof
 
-Use a liveness-capable version of [Certifaiger](https://github.com/Froleyks/certifaiger).
-Validation during development used commit
-`29d6d3fe4cbac4b9fb6535326c8caf01ff2bd1a4` (10.3.1). The repository's standard
-build supplies `certifaiger`, `aigsplit`, `aigtocnf`, `kissat`, and `aigsim`.
+Witnesses follow the liveness format of
+[Certifaiger](https://github.com/Froleyks/certifaiger) 10.3.1 (commit
+`29d6d3fe4cbac4b9fb6535326c8caf01ff2bd1a4`); Certifaiger 10.4 replaced the
+Consistent obligation by a different Stable one. Certifaiger's standard build
+(`make`) supplies `certifaiger`, `aigsplit`, `aigtocnf`, `kissat`, and `aigsim`
+in its `bin` directory.
 
 ```sh
 python3 scripts/check-liveness-certificate.py model.aig witness.aag \
@@ -49,11 +51,10 @@ export CERTIFAIGER_BIN=/path/to/certifaiger/bin
 target/release/ric3 check model.aig --cert witness.aag --certify rlive
 ```
 
-`CERTIFAIGER` names an executable wrapper accepting a model and a certificate
-and returning success only after validation. Without this setting, the Docker
-checker integration remains the default. Ensure that checker supports the
-liveness format. The supplied Python script checks proof circuits; use the
-AIGER trace simulator for SAT counterexamples.
+`CERTIFAIGER` names an executable accepting a model and a certificate and
+returning success only after validating it. Without this setting, `--certify`
+runs upstream rIC3's Docker image `ghcr.io/gipsyh/certifaiger`, whose
+Certifaiger version need not match the liveness format above.
 
 ## Supported models
 
@@ -148,21 +149,22 @@ export CERTIFAIGER_BIN=/path/to/certifaiger/bin
 cargo test --locked
 ```
 
-The liveness suite checks both engines and the liveness portfolio in both
+The liveness suite checks `rlive`, `l2s`, and the liveness portfolio in both
 preprocessing modes, including generalized justice, fairness, constraints,
-input-dependent acceptance, initial-state nondeterminism, and variable mappings
-after simplification. Mutation tests require the checker to reject damaged
-ranking predicates and invariants. Without `CERTIFAIGER`, the tests check results and AIGER structure,
-but skip external certificate acceptance and mutation checks.
+input-dependent acceptance, initial-state nondeterminism, reset functions, and
+variable mappings after simplification. Mutation tests require the checker to
+reject damaged ranking predicates and invariants. Without `CERTIFAIGER`, the
+tests check results and AIGER structure, but skip external certificate
+acceptance and mutation checks.
 
 For a reproducible independent state-space check of small random models:
 
 ```sh
-CERTIFAIGER_BIN=/path/to/certifaiger/bin python3 tests/fuzz_liveness.py --cases 100
-CERTIFAIGER_BIN=/path/to/certifaiger/bin \
-  python3 tests/fuzz_liveness.py --engine l2s --cases 100
-CERTIFAIGER_BIN=/path/to/certifaiger/bin \
-  python3 tests/fuzz_liveness.py --engine portfolio --portfolio-config live_l2s --cases 100
+export CERTIFAIGER_BIN=/path/to/certifaiger/bin
+cargo build --release
+for engine in rlive l2s general portfolio; do
+  python3 tests/fuzz_liveness.py --ric3 target/release/ric3 --engine $engine --cases 100
+done
 ```
 
 This compares both preprocessing modes against an explicit reachable-SCC
