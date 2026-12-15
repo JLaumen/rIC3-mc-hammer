@@ -2,8 +2,10 @@
 """Check a witness with Certifaiger, AIGER, and Kissat using portable Python.
 
 Usage: check-liveness-certificate.py MODEL WITNESS --bin-dir /path/to/certifaiger/bin
-The binary directory may also be supplied through CERTIFAIGER_BIN. Otherwise,
-the four tools are resolved on PATH. No Linux-specific resource limiter is used.
+A witness circuit is checked with Certifaiger, AIGER's aigsplit and aigtocnf, and
+Kissat; a counterexample trace with AIGER's aigsim. The binary directory may also
+be supplied through CERTIFAIGER_BIN. Otherwise, the tools are resolved on PATH. No
+Linux-specific resource limiter is used.
 
 This script is itself a checker command: set CERTIFAIGER to its absolute path
 when running rIC3's optional certificate integration tests.
@@ -114,6 +116,13 @@ def main():
             parser.error(f"missing input file: {path}")
     binary_directory = args.bin_dir.expanduser().resolve() if args.bin_dir else None
     try:
+        # A witness circuit starts with its AIGER header; anything else is a trace.
+        with witness.open("rb") as file:
+            if file.read(4) not in (b"aag ", b"aig "):
+                aigsim = find_tool("aigsim", binary_directory)
+                run([aigsim, "-c", str(model), str(witness)], witness.parent, args.timeout)
+                print("Counterexample check passed")
+                return 0
         tools = {
             name: find_tool(name, binary_directory)
             for name in ("certifaiger", "aigsplit", "aigtocnf", "kissat")

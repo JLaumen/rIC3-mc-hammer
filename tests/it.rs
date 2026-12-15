@@ -14,10 +14,15 @@ use std::{
 
 const TIMEOUT: Duration = Duration::from_secs(1000);
 
+/// Whether `--certify` can check: through the checker in `CERTIFAIGER`, or else Certifaiger's
+/// Docker image.
 fn certify_available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     let image = "ghcr.io/gipsyh/certifaiger:latest";
     *AVAILABLE.get_or_init(|| {
+        if std::env::var_os("CERTIFAIGER").is_some() {
+            return true;
+        }
         // Check the daemon as well as the CLI; Docker may be installed but stopped.
         let available = Command::new("docker")
             .arg("info")

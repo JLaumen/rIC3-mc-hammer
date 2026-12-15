@@ -27,7 +27,7 @@ and `.aag` model formats are both accepted.
 Use a liveness-capable version of [Certifaiger](https://github.com/Froleyks/certifaiger).
 Validation during development used commit
 `29d6d3fe4cbac4b9fb6535326c8caf01ff2bd1a4` (10.3.1). The repository's standard
-build supplies `certifaiger`, `aigsplit`, `aigtocnf`, and `kissat`.
+build supplies `certifaiger`, `aigsplit`, `aigtocnf`, `kissat`, and `aigsim`.
 
 ```sh
 python3 scripts/check-liveness-certificate.py model.aig witness.aag \
@@ -38,7 +38,8 @@ The script checks all nine obligations: Reset, Transition, Safety, Liveness,
 Base, Inductive, Decrease, Closure, and Consistent. Every SAT solver invocation
 must return UNSAT. It rejects missing obligations and tool failures. Running the
 bare `certifaiger` executable only generates the obligations; its successful
-exit alone does not validate a proof.
+exit alone does not validate a proof. A counterexample trace (a file that does
+not start with an AIGER header) is checked with `aigsim -c` instead.
 
 To use the same checker through rIC3's `--certify` option:
 
