@@ -722,8 +722,8 @@ mod tests {
     fn test0() {
         let v = [true, false, true, false, true];
         let bv = BitVec::from(v);
-        for i in 0..bv.len() {
-            assert_eq!(bv.get(i), v[i]);
+        for (i, &b) in v.iter().enumerate() {
+            assert_eq!(bv.get(i), b);
         }
     }
 
@@ -803,14 +803,14 @@ mod tests {
         let mut bv = BitVec::new();
         bv.extend([true, false, true]);
         assert_eq!(bv.len(), 3);
-        assert_eq!(bv.get(0), true);
-        assert_eq!(bv.get(1), false);
-        assert_eq!(bv.get(2), true);
+        assert!(bv.get(0));
+        assert!(!bv.get(1));
+        assert!(bv.get(2));
 
         bv.extend(&[false, true]);
         assert_eq!(bv.len(), 5);
-        assert_eq!(bv.get(3), false);
-        assert_eq!(bv.get(4), true);
+        assert!(!bv.get(3));
+        assert!(bv.get(4));
     }
 
     #[test]

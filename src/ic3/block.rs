@@ -46,10 +46,7 @@ impl IC3 {
         self.statistic.avg_po_cube_len += po.state.len();
         po.push_to(frame);
         self.add_obligation(po.clone());
-        if self.add_lemma(frame - 1, mic.clone(), false, Some(po)) {
-            return true;
-        }
-        false
+        self.add_lemma(frame - 1, mic.clone(), false, Some(po))
     }
 
     #[allow(unused)]

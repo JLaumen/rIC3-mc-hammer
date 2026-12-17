@@ -11,6 +11,9 @@ env:
   # The witness format is Certifaiger 10.3.1's.
   CERTIFAIGER_COMMIT: 29d6d3fe4cbac4b9fb6535326c8caf01ff2bd1a4
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
@@ -22,11 +25,37 @@ jobs:
         with:
           submodules: recursive
       - uses: dtolnay/rust-toolchain@stable
+        id: rust
         with:
-          components: rustfmt
+          components: rustfmt, clippy
       - name: Format check
         run: cargo fmt --all --check
+      # An exact hit restores the build of these very sources; any other restores dependencies only.
+      - name: Restore the Cargo build
+        id: cargo-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', '**/*.rs', 'deps/**') }}
+          restore-keys: cargo-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+      # Cargo rebuilds local crates whose sources are newer than their outputs, and a checkout makes every file new;
+      # on an exact hit the sources are those the cache was built from.
+      - name: Date the sources back
+        if: steps.cargo-cache.outputs.cache-hit == 'true'
+        run: git ls-files --recurse-submodules -z | xargs -0 touch -d 2000-01-01
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Restore Certifaiger
+        id: certifaiger-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/../certifaiger
+          key: certifaiger-${{ runner.os }}-${{ env.CERTIFAIGER_COMMIT }}
       - name: Build Certifaiger
+        if: steps.certifaiger-cache.outputs.cache-hit != 'true'
         run: |
           git clone https://github.com/Froleyks/certifaiger ../certifaiger
           git -C ../certifaiger checkout "$CERTIFAIGER_COMMIT"

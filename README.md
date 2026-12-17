@@ -1,5 +1,6 @@
 # rIC3-mc-hammer
 
+[![CI](https://github.com/JLaumen/rIC3-mc-hammer/actions/workflows/ci.yml/badge.svg)](https://github.com/JLaumen/rIC3-mc-hammer/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](https://opensource.org/licenses/BSD-3-Clause)
 
 A certifying hardware model checker for safety and liveness properties of AIGER circuits. It is

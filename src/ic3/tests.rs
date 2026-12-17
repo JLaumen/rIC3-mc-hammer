@@ -31,9 +31,11 @@ fn stuck_latch() -> Transys {
 }
 
 fn ic3(end: usize, pred_prop: bool, ts: Transys) -> IC3 {
-    let mut cfg = IC3Config::default();
+    let mut cfg = IC3Config {
+        pred_prop,
+        ..Default::default()
+    };
     cfg.end = end;
-    cfg.pred_prop = pred_prop;
     IC3::new(cfg, ts, VarSymbols::default())
 }
 
@@ -57,7 +59,7 @@ fn run(mut engine: impl Engine) -> (McResult, Vec<McResult>) {
 fn results_and_traces_match_bmc() {
     for (bad, end) in [(0, 0), (3, 0), (3, 2), (3, 3), (3, usize::MAX)] {
         let mut cfg = BMCConfig::default();
-        cfg.end = end;
+        cfg.base.end = end;
         let expected = run(BMC::new(cfg, counter(bad)));
         for pred_prop in [false, true] {
             assert_eq!(
