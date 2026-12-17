@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CERTIFAIGER: ${{ github.workspace }}/scripts/check-liveness-certificate.py
-      CERTIFAIGER_BIN: ${{ github.workspace }}/../certifaiger/bin
+      CERTIFAIGER_BIN: ${{ github.workspace }}/.certifaiger/bin
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,14 +52,14 @@ jobs:
         id: certifaiger-cache
         uses: actions/cache@v6
         with:
-          path: ${{ github.workspace }}/../certifaiger
+          path: .certifaiger
           key: certifaiger-${{ runner.os }}-${{ env.CERTIFAIGER_COMMIT }}
       - name: Build Certifaiger
         if: steps.certifaiger-cache.outputs.cache-hit != 'true'
         run: |
-          git clone https://github.com/Froleyks/certifaiger ../certifaiger
-          git -C ../certifaiger checkout "$CERTIFAIGER_COMMIT"
-          make -C ../certifaiger
+          git clone https://github.com/Froleyks/certifaiger .certifaiger
+          git -C .certifaiger checkout "$CERTIFAIGER_COMMIT"
+          make -C .certifaiger
       - name: Test
         run: cargo test --release --workspace --locked
       - name: Fuzz the liveness engines
