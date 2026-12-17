@@ -120,12 +120,14 @@ impl L2S {
         closes.extend([stored.lit(), ts.justice[0]]);
         ts.bad = LitVec::from(ts.rel.new_and(closes));
         ts.justice.clear();
-        let mut inner_cfg = IC3Config::default();
-        inner_cfg.base = cfg.base.clone();
+        let mut inner_cfg = IC3Config {
+            base: cfg.base.clone(),
+            pred_prop: false,
+            ..Default::default()
+        };
         // The proof conversion substitutes state-only invariant cubes. Keep
         // predicate-property latches and internal-signal lemmas out of them.
         inner_cfg.preproc.preproc = false;
-        inner_cfg.pred_prop = false;
         let base = EngineBase::new(1, cfg.base);
         let mut inner = IC3::new(inner_cfg, ts, VarSymbols::new());
         inner.set_ctrl(base.ctrl.clone());

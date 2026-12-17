@@ -183,7 +183,11 @@ impl Allocator {
             additional += 1;
         }
         self.data.reserve(additional);
-        unsafe { self.data.set_len(self.data.len() + additional) };
+        // The header and the literals are written below before any read; this runs per learnt clause.
+        #[allow(clippy::uninit_vec)]
+        unsafe {
+            self.data.set_len(self.data.len() + additional)
+        };
         self.data[cid].header = Header::new()
             .with_len(clause.len())
             .with_trans(trans)

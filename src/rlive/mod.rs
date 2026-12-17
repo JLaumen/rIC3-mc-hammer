@@ -229,9 +229,11 @@ impl Rlive {
         let initial_accept = rts.rel.new_imply(!base_var.lit(), rts.bad[0]);
         rts.constraint.push(initial_accept);
         rts.bad = LitVec::from(rts.rel.new_and([rts.bad[0], base_var.lit()]));
-        let mut rcfg = IC3Config::default();
-        rcfg.base = cfg.base.clone();
-        rcfg.pred_prop = false;
+        let mut rcfg = IC3Config {
+            base: cfg.base.clone(),
+            pred_prop: false,
+            ..Default::default()
+        };
         rcfg.preproc.preproc = false;
         Self {
             base: EngineBase::new(1, cfg.base.clone()),

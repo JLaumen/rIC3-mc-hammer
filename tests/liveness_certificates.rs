@@ -52,9 +52,12 @@ fn run_engine(name: &str, engine: &[&str], preproc: bool, certificate: Option<&P
     output
 }
 
+/// Pairs of a witness's intervened literal and its target.
+type Pairs = Vec<(usize, usize)>;
+
 /// The `INTERVENTION` pairs of an ASCII witness and those its symbol table repeats
 /// (`… < target`, read by Caketaiger), sorted.
-fn interventions(path: &Path) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+fn interventions(path: &Path) -> (Pairs, Pairs) {
     let text = std::fs::read_to_string(path).unwrap();
     let lit = |s: &str| s.parse::<usize>().unwrap();
     let inputs = lit(text.split_whitespace().nth(2).unwrap());

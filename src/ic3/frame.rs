@@ -230,8 +230,8 @@ impl IC3 {
                     if l.eq(&lemma) {
                         self.frame.frames[i].swap_remove(j);
                         let clause = !lemma.as_litvec();
-                        for k in i + 1..=frame {
-                            self.solvers[k].add_clause(&clause);
+                        for solver in &mut self.solvers[i + 1..=frame] {
+                            solver.add_clause(&clause);
                         }
                         if self.level() == frame
                             && let Some(predprop) = self.predprop.as_mut()
@@ -259,8 +259,8 @@ impl IC3 {
         }
         let clause = !lemma.as_litvec();
         let begin = begin.unwrap_or(1);
-        for i in begin..=frame {
-            self.solvers[i].add_clause(&clause);
+        for solver in &mut self.solvers[begin..=frame] {
+            solver.add_clause(&clause);
         }
         if self.level() == frame
             && let Some(predprop) = self.predprop.as_mut()

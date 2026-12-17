@@ -192,12 +192,12 @@ pub fn check(mut chk: CheckConfig, cfg: EngineConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A frontend, an engine on it, and whether the engine checks all properties together.
+type Setup = (Box<dyn Frontend>, Box<dyn Engine>, bool);
+
 /// The frontend of `model` and the engine `cfg` on it, and whether the engine checks all
 /// properties together, reporting only the verdict on all of them.
-fn engine(
-    model: &PathBuf,
-    cfg: &EngineConfig,
-) -> anyhow::Result<(Box<dyn Frontend>, Box<dyn Engine>, bool)> {
+fn engine(model: &PathBuf, cfg: &EngineConfig) -> anyhow::Result<Setup> {
     if let EngineConfig::General(gcfg) = cfg {
         if !model
             .extension()

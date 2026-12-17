@@ -111,6 +111,8 @@ pub enum McState {
     Finished(McResult),
 }
 
+// Built once per run, so boxing the larger variant would buy nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, EnumAsInner, Serialize, Deserialize)]
 pub enum McBlCertificate {
     UNSAT(BlProof),

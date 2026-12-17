@@ -3,9 +3,11 @@
 //!
 //! For every generated term `orig` the harness computes `simp = orig.simplify_with_ctx(level)` at
 //! O0..O3 and checks
-//!   1. `simulate(orig) == simulate(simp)` (word-level simulator, `src/fol/simulate.rs`),
-//!   2. `simulate(bitblast(orig)) == simulate(orig)` (bit-blaster agrees with the simulator),
-//!   3. `simulate(bitblast(simp)) == simulate(bitblast(orig))` (rewrite is sound at bit level),
+//!
+//! 1. `simulate(orig) == simulate(simp)` (word-level simulator, `src/fol/simulate.rs`),
+//! 2. `simulate(bitblast(orig)) == simulate(orig)` (bit-blaster agrees with the simulator),
+//! 3. `simulate(bitblast(simp)) == simulate(bitblast(orig))` (rewrite is sound at bit level),
+//!
 //! exhaustively over all input values when the free variables have few bits, else by seeded random
 //! sampling. Terms are built *raw* (`term_mgr().new_term`, no O0 simplification at construction)
 //! so that the O0 rules are exercised by the oracle too.
@@ -2625,9 +2627,8 @@ fn audit_main() {
     for &w in &widths {
         progress(&t0, &format!("const w{w}"));
         let mut cases = Vec::new();
-        match guarded(|| const_cases(&mut rng, w, &mut cases)) {
-            Err(m) => gen_panics.push(format!("const/w{w}: construction panicked: {m}")),
-            Ok(()) => {}
+        if let Err(m) = guarded(|| const_cases(&mut rng, w, &mut cases)) {
+            gen_panics.push(format!("const/w{w}: construction panicked: {m}"))
         }
         for case in &cases {
             findings.extend(check_case(case, &cfg, &mut rng, &mut cov, &mut stats, true));
