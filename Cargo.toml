@@ -1,6 +1,6 @@
 [package]
 name = "rIC3-mc-hammer"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 repository = "https://github.com/JLaumen/rIC3-mc-hammer"
 description = "rIC3 with certifying liveness engines, for mc-hammer"
