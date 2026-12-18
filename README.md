@@ -3,112 +3,101 @@
 [![CI](https://github.com/JLaumen/rIC3-mc-hammer/actions/workflows/ci.yml/badge.svg)](https://github.com/JLaumen/rIC3-mc-hammer/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](https://opensource.org/licenses/BSD-3-Clause)
 
-A certifying hardware model checker for safety and liveness properties of AIGER circuits. It is
-the [rIC3](https://github.com/gipsyh/rIC3) model checker (upstream commit `7d3c937`) with
-certifying liveness engines added, and the model checker that the Lean model checker mc-hammer
-calls. Every proof comes with a witness circuit in the format of
-[Certifaiger](https://github.com/Froleyks/certifaiger), every violation with an AIGER trace.
+**A certifying hardware model checker for safety and liveness.** rIC3-mc-hammer checks AIGER circuits and backs every answer with a certificate you can check independently: a [Certifaiger](https://github.com/Froleyks/certifaiger) witness circuit when the properties hold, an AIGER trace when one fails.
 
-Compared with upstream rIC3, version 1.0.0
+It is a fork of the [rIC3](https://github.com/gipsyh/rIC3) model checker that adds certifying liveness engines, and it is the model checker behind [mc-hammer](https://github.com/JLaumen/mc-hammer), which turns its answers into Lean proofs.
 
-- adds the liveness engines `l2s` and `general` and a liveness portfolio, and makes these and
-  upstream's `rlive` write Certifaiger witnesses;
-- checks several safety and justice properties together (`general`);
-- writes witnesses over the model's own inputs, latches, and gates, with `MAPPING` and
-  `INTERVENTION` comments that the symbol table repeats;
-- reads AIGER reset functions (latches reset to any literal);
-- prints the verdict on all checked properties as the last line;
-- leaves out BTOR2 and the word-level engines, the engine `multi-prop` (it writes no
-  certificates), the RTL flow (`ric3 run`, Yosys), and CIll.
+## Features
 
-## Install
+- **Safety and liveness** of AIGER circuits: bad-state properties, justice properties, fairness constraints, and invariant constraints.
+- **Certificates for everything**: Certifaiger witnesses for proofs, including liveness proofs (`rlive`, `l2s`, `general`), and AIGER traces for counterexamples.
+- **Several properties at once**: the `general` engine checks any number of safety and justice properties together.
+- **A portfolio** that runs engines in parallel and returns the first answer.
+- **Readable witnesses**: they are built over the model's own inputs, latches, and gates.
 
-Linux and macOS, with Rust (stable), Clang (or `CC` and `CXX` naming another C and C++ compiler),
-CMake, and Make:
+## Installation
+
+Prebuilt `ric3` binaries for Linux x86_64 are attached to each [release](https://github.com/JLaumen/rIC3-mc-hammer/releases).
+
+To build from source on Linux or macOS, with Rust (stable), Clang, CMake, and Make (set `CC` and `CXX` to use another C and C++ compiler):
 
 ```sh
 git clone --recurse-submodules https://github.com/JLaumen/rIC3-mc-hammer
 cd rIC3-mc-hammer
-cargo build --release      # target/release/ric3
-cargo install --path .     # optional: ric3 on PATH
+cargo install --path .     # installs ric3 on your PATH
 ```
+
+`cargo build --release` builds `target/release/ric3` without installing it.
 
 ## Usage
 
 ```sh
-ric3 check model.aig portfolio                     # engines in parallel, first answer wins
-ric3 check model.aig --cert witness.aag portfolio  # also write the witness or the trace
-ric3 check model.aig --ui false general            # no terminal UI, as for scripts
+ric3 check model.aig portfolio                       # check with all suitable engines in parallel
+ric3 check model.aig --cert witness.aag portfolio    # also write the certificate
+ric3 check model.aig --cex portfolio                 # print the counterexample trace
+ric3 check model.aig --ui false general              # plain output, for scripts
 ```
 
-Options of `check` come before the engine, the engine's options after it (`ric3 check --help`,
-`ric3 check model.aig ic3 --help`). `--cert PATH` writes the witness of a proof or the trace of a
-violation, `--cex` prints the trace, and `--certify` checks the certificate (see below). Models
-are `.aig` or `.aag` files, with bad properties (outputs if there are none), justice properties,
-fairness constraints, and invariant constraints.
+Models are `.aig` or `.aag` files. If a model has no bad properties, its outputs are used instead. Options of `check` go before the engine name, the engine's own options after it; `ric3 check --help` and `ric3 check model.aig ic3 --help` list them.
 
-| Engine | Properties |
+### Engines
+
+| Engine | Checks |
 | --- | --- |
-| `portfolio` | safety; or one justice property, through `rlive`, `l2s`, and `general` |
+| `portfolio` | safety, or a single justice property (runs `rlive`, `l2s`, and `general`) |
 | `ic3`, `kind`, `bmc` | safety |
-| `rlive`, `l2s` | one justice property, with fairness |
+| `rlive`, `l2s` | a single justice property, with fairness |
 | `general` | any number of bad and justice properties, with fairness |
 
-A model with several justice properties, or with both bad and justice properties, needs `general`.
+Use `general` for a model with several justice properties, or with both bad and justice properties.
 
-**Output.** The last line of standard output is the verdict on all checked properties: `UNSAT`
-(all hold), `SAT` (one is violated), or `UNKNOWN`. Before it, a line `UNSAT(pN)`, `SAT(pN)`, or
-`UNKNOWN(pN)` gives the result of property `N` when it is checked alone: the model's only
-property, or the one `--prop` selects. Otherwise the properties are checked together, as one;
-`general` always checks them so. A trace names the violated property: `bN` for bad property `N`,
-`jN` for justice property `N`.
+### Output
 
-## Certificates
+The last line of standard output is the verdict on all checked properties:
 
-A witness (for `UNSAT`) is an ASCII AIGER circuit that Certifaiger 10.3.1 checks against the
-model; Certifaiger 10.4 changed one of the liveness obligations.
-`scripts/check-liveness-certificate.py` runs Certifaiger and its SAT checks on a witness, or
-AIGER's `aigsim` on a trace, and succeeds only if the certificate is valid. `--certify` runs it
-when `CERTIFAIGER` names it:
+| Verdict | Meaning |
+| --- | --- |
+| `UNSAT` | all properties hold |
+| `SAT` | a property is violated |
+| `UNKNOWN` | no answer |
+
+When a single property is checked (the model's only property, or the one selected with `--prop N`), a line `UNSAT(pN)`, `SAT(pN)`, or `UNKNOWN(pN)` before it gives its result. Otherwise the properties are checked together, as one. A trace names the violated property: `bN` for bad property `N`, `jN` for justice property `N`.
+
+## Checking certificates
+
+A witness is an ASCII AIGER circuit that Certifaiger 10.3.1 checks against the model (Certifaiger 10.4 changed one of the liveness checks). The script `scripts/check-liveness-certificate.py` checks a witness with Certifaiger, or a trace with AIGER's `aigsim`, and succeeds only if the certificate is valid. To have `ric3` check its own certificates, build Certifaiger and pass `--certify`:
 
 ```sh
 git clone https://github.com/Froleyks/certifaiger ../certifaiger
 git -C ../certifaiger checkout 29d6d3fe4cbac4b9fb6535326c8caf01ff2bd1a4
 make -C ../certifaiger     # static build: needs the static C library
+
 export CERTIFAIGER="$PWD/scripts/check-liveness-certificate.py"
 export CERTIFAIGER_BIN="$PWD/../certifaiger/bin"
 ric3 check model.aig --cert witness.aag --certify portfolio
 ```
 
-[Liveness certificates](docs/liveness-certificates.md) describes the witnesses of `rlive` and `l2s`
-and the supported models, [multiple signals](docs/multiple-signals.md) the `general` engine, and
-[L2S proof construction](docs/l2s-proof.md) the proof behind `l2s`'s witnesses.
+## Documentation
 
-## Development
+- [Liveness certificates](docs/liveness-certificates.md): the witnesses of `rlive` and `l2s`, and the supported models.
+- [Multiple signals](docs/multiple-signals.md): the `general` engine.
+- [L2S proof construction](docs/l2s-proof.md): the proof behind the witnesses of `l2s`.
 
-```sh
-cargo fmt --all --check
-cargo test --release --workspace      # with CERTIFAIGER set, also checks every certificate
-python3 tests/fuzz_liveness.py --ric3 target/release/ric3 --engine general --cases 100
-```
+## Differences from upstream rIC3
 
-`tests/fuzz_liveness.py` checks a liveness engine (`--engine rlive`, `l2s`, `general`, or
-`portfolio`) on random models against an explicit-state oracle, and checks every certificate; it
-needs `CERTIFAIGER_BIN`. CI runs the format check, the tests, and the fuzzer on all four with
-Certifaiger 10.3.1.
+rIC3-mc-hammer is based on upstream commit `7d3c937`. Compared with upstream, it
 
-The additions to upstream rIC3 are the engines `src/l2s.rs` and `src/general.rs`; the witnesses of
-`rlive` (`src/rlive/`), of all engines (`src/transys/certify.rs`), and their AIGER form
-(`src/frontend/aig/`); the output in `src/cli/check.rs`; the reset functions in
-`deps/aig-rs/src/aiger.rs`; and the tests `tests/liveness_certificates.rs`,
-`tests/general_certificates.rs`, and `tests/fuzz_liveness.py`.
+- adds the liveness engines `l2s` and `general` and a liveness portfolio, and makes these and upstream's `rlive` write Certifaiger witnesses;
+- checks several safety and justice properties together (`general`);
+- writes witnesses over the model's own inputs, latches, and gates, with `MAPPING` and `INTERVENTION` comments repeated in the symbol table;
+- reads AIGER reset functions (latches that reset to any literal);
+- prints the verdict on all checked properties as the last line;
+- leaves out BTOR2 and the word-level engines, the `multi-prop` engine (it writes no certificates), the RTL flow (`ric3 run`, Yosys), and CIll.
 
 ## Credits
 
-rIC3 is by Yuheng Su; see [The rIC3 Hardware Model Checker](https://doi.org/10.1007/978-3-031-98668-0_9)
-(CAV 2025). The liveness certificates follow the proof loggers of
-[Voiraig](https://github.com/Froleyks/voiraig) by Nils Froleyks and Emily Yu. The liveness engines
-and certificates of rIC3-mc-hammer were added by Emily Yu, Nils Froleyks, and Jasper Laumen.
+rIC3 is by Yuheng Su; see [The rIC3 Hardware Model Checker](https://doi.org/10.1007/978-3-031-98668-0_9) (CAV 2025). The liveness certificates follow the proof loggers of [Voiraig](https://github.com/Froleyks/voiraig) by Nils Froleyks and Emily Yu. The liveness engines and certificates of rIC3-mc-hammer were added by Emily Yu, Nils Froleyks, and Jasper Laumen.
 
-Copyright (C) 2023 - Present, Yuheng Su (gipsyh.icu@gmail.com). Distributed under the BSD 3-Clause
-License; `src/general.rs` contains portions of Voiraig under the MIT License.
+## License
+
+Copyright (C) 2023 - Present, Yuheng Su (gipsyh.icu@gmail.com). Distributed under the [BSD 3-Clause License](LICENSE); `src/general.rs` contains portions of Voiraig under the MIT License.
