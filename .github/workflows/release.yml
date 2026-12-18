@@ -1,13 +1,14 @@
 name: Release
 
-# Builds `ric3` for Linux x86_64 and attaches it to a published release.
+# Builds `ric3` for Linux x86_64 and attaches it to the draft release of a pushed tag, created if missing. Releases
+# are immutable once published, so publish the draft only after this has run.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to build and attach the binary to
+        description: Tag to build and attach the binary to (its release must be a draft or not exist)
         required: true
 
 permissions:
@@ -15,7 +16,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   linux-x86_64:
@@ -42,4 +43,7 @@ jobs:
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" "$ASSET" "$ASSET.sha256" --clobber
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 \
+            || gh release create "$TAG" --draft --verify-tag --title "rIC3-mc-hammer ${TAG#v}" --notes ""
+          gh release upload "$TAG" "$ASSET" "$ASSET.sha256" --clobber
