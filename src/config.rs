@@ -173,6 +173,10 @@ impl WorkerConfigs {
         self.configs.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.configs.is_empty()
+    }
+
     pub fn iter_args(&self, auto_rseed: bool) -> impl Iterator<Item = (String, String)> + '_ {
         self.configs
             .iter()

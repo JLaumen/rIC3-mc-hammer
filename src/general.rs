@@ -116,6 +116,8 @@ struct Schedule {
     proofs: Vec<Option<BlProof>>,
 }
 
+// Built once per run, so boxing the larger variant would buy nothing.
+#[allow(clippy::large_enum_variant)]
 enum Decision {
     Proof(BlProof),
     Cex(BlCex),
@@ -269,8 +271,8 @@ impl General {
             debug_assert!(monitor.lives.iter().all(|v| reduction.rank.contains(v)));
             for i in 0..monitor.signals.len() {
                 let selected = monitor.phases.get(i).map_or(Lit::TRUE, |p| p.lit());
-                if i < self.fairness_size {
-                    fair_selected[i] = proof.rel.new_or([fair_selected[i], selected]);
+                if let Some(fair) = fair_selected.get_mut(i) {
+                    *fair = proof.rel.new_or([*fair, selected]);
                 } else {
                     justice_selected.push(selected);
                 }
