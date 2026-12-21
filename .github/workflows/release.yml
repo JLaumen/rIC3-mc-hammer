@@ -1,0 +1,81 @@
+name: Release
+
+# Builds `ric3` for Linux and macOS (Intel and ARM) and publishes the archives
+# with SHA256SUMS to the GitHub Release for the pushed tag.
+# A release is never replaced: mc-hammer pins the archives' checksums.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest supported Ubuntu runners so binaries run on older glibc versions too.
+          - target: x86_64-linux
+            os: ubuntu-22.04
+          - target: aarch64-linux
+            os: ubuntu-22.04-arm
+          - target: aarch64-macos
+            os: macos-15
+          - target: x86_64-macos
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked
+      - name: Package
+        run: |
+          name="ric3-mc-hammer-${TAG#v}-${{ matrix.target }}"
+          mkdir "$name"
+          cp target/release/ric3 LICENSE README.md "$name/"
+          tar -czf "$name.tar.gz" "$name"
+          echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
+      - name: Smoke test
+        run: |
+          ./ric3-mc-hammer-*/ric3 --version
+          verdict=$(./ric3-mc-hammer-*/ric3 check examples/counter/counter.aig --ui false portfolio | tail -n 1)
+          test "$verdict" = "SAT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ric3-${{ matrix.target }}
+          path: ${{ env.ASSET }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum ric3-mc-hammer-*.tar.gz | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          gh release create "$TAG" ric3-mc-hammer-*.tar.gz SHA256SUMS \
+            --verify-tag \
+            --title "rIC3-mc-hammer ${TAG#v}" \
+            --generate-notes
